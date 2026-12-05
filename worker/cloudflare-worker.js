@@ -1,5 +1,6 @@
-// 语桥 ChatSpark — Cloudflare Worker 单文件安全代理（纯 GitHub Pages 部署方案配套）
-// 在 Cloudflare Workers 后台 Secrets 配置: DEEPSEEK_API_KEY, APP_ACCESS_CODE, DEFAULT_MODEL, AMAP_WEB_KEY
+// 语桥 ChatSpark — Cloudflare Workers 一站式部署与零泄露安全代理
+// 在 Cloudflare Workers 控制台 Settings -> Variables and Secrets 配置:
+// DEEPSEEK_API_KEY (Secret), APP_ACCESS_CODE (Secret), DEFAULT_MODEL (Text), AMAP_WEB_KEY (可选 Secret)
 
 const ALLOWED_LLM_HOSTS = new Set([
   'api.deepseek.com',
@@ -25,6 +26,17 @@ function jsonResp(data, status = 200) {
   });
 }
 
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
 function parseRssItems(xmlText) {
   const items = [];
   const matches = xmlText.matchAll(/<item>([\s\S]*?)<\/item>/g);
@@ -32,11 +44,12 @@ function parseRssItems(xmlText) {
     const block = m[1];
     const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/);
     const dateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
+    const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/);
     if (titleMatch) {
       items.push({
-        title: titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/\s+-\s+[^-]+$/, '').trim(),
+        title: decodeXmlEntities(titleMatch[1]).replace(/\s+-\s+[^-]+$/, ''),
         pubDate: dateMatch ? dateMatch[1].trim() : '',
-        source: '同城资讯',
+        source: sourceMatch ? decodeXmlEntities(sourceMatch[1]) : '同城资讯',
       });
     }
     if (items.length >= 6) break;
@@ -46,13 +59,20 @@ function parseRssItems(xmlText) {
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // Serve static PWA assets when Workers Static Assets binding is present
+    if (env.ASSETS && !url.pathname.startsWith('/api/proxy')) {
+      return env.ASSETS.fetch(request);
+    }
+
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    const url = new URL(request.url);
     const action = url.searchParams.get('action') || '';
 
+    // Safe capability check — never leaks any secret values
     if (request.method === 'GET' && action === 'status') {
       return jsonResp({
         proxyAvailable: true,
@@ -63,6 +83,7 @@ export default {
       });
     }
 
+    // Enforce private access code when configured
     if (env.APP_ACCESS_CODE) {
       const provided = request.headers.get('X-Access-Code') || '';
       if (provided !== env.APP_ACCESS_CODE) {
@@ -70,12 +91,16 @@ export default {
       }
     }
 
+    // Action: Local News RSS
     if (request.method === 'GET' && action === 'news') {
-      const city = (url.searchParams.get('city') || '').trim();
+      const city = String(url.searchParams.get('city') || '').trim();
       if (!city) return jsonResp({ items: [] });
       try {
         const q = encodeURIComponent(`${city} 美食 OR 展览 OR 活动 OR 新鲜事`);
-        const upstream = await fetch(`https://news.google.com/rss/search?q=${q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`);
+        const upstream = await fetch(`https://news.google.com/rss/search?q=${q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`, {
+          headers: { 'User-Agent': 'ChatSpark-Bot/2.0' },
+        });
+        if (!upstream.ok) return jsonResp({ items: [] });
         const xmlText = await upstream.text();
         return jsonResp({ items: parseRssItems(xmlText) });
       } catch {
@@ -83,9 +108,12 @@ export default {
       }
     }
 
+    // Action: Optional Amap POI Search
     if (request.method === 'GET' && action === 'amap') {
       const amapKey = request.headers.get('X-Amap-Key') || env.AMAP_WEB_KEY;
-      if (!amapKey) return jsonResp({ places: [] });
+      if (!amapKey) {
+        return jsonResp({ places: [], note: '未配置高德 Key，前端将自动使用免 Key 雷达' });
+      }
       const lat = url.searchParams.get('lat') || '';
       const lon = url.searchParams.get('lon') || '';
       const keywords = url.searchParams.get('keywords') || '美食|咖啡馆';
@@ -108,12 +136,19 @@ export default {
       }
     }
 
+    // Action: LLM Relay
     if (request.method !== 'POST') {
       return jsonResp({ error: 'Method not allowed' }, 405);
     }
 
-    const body = await request.json();
-    const targetUrl = body.targetUrl || 'https://api.deepseek.com/chat/completions';
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResp({ error: '请求体 JSON 格式无效' }, 400);
+    }
+
+    const targetUrl = (body && body.targetUrl) || 'https://api.deepseek.com/chat/completions';
     let parsedUrl;
     try {
       parsedUrl = new URL(targetUrl);
@@ -125,29 +160,34 @@ export default {
       return jsonResp({ error: `目标域名未在安全白名单内: ${parsedUrl.hostname}` }, 403);
     }
 
+    // Inject server-side DeepSeek key if client did not provide one
     let authHeader = request.headers.get('Authorization') || '';
     if (!authHeader && env.DEEPSEEK_API_KEY && parsedUrl.hostname === 'api.deepseek.com') {
       authHeader = `Bearer ${env.DEEPSEEK_API_KEY}`;
     }
     if (!authHeader) {
-      return jsonResp({ error: '未检测到有效 API Key' }, 401);
+      return jsonResp({ error: '未检测到有效 API Key（服务端未配置且请求未携带）' }, 401);
     }
 
     const forwardPayload = { ...body };
     delete forwardPayload.targetUrl;
 
-    const upstream = await fetch(parsedUrl.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: authHeader,
-      },
-      body: JSON.stringify(forwardPayload),
-    });
-    const text = await upstream.text();
-    return new Response(text, {
-      status: upstream.status,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
-    });
+    try {
+      const upstream = await fetch(parsedUrl.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: authHeader,
+        },
+        body: JSON.stringify(forwardPayload),
+      });
+      const text = await upstream.text();
+      return new Response(text, {
+        status: upstream.status,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      });
+    } catch (err) {
+      return jsonResp({ error: `上游模型服务连接失败: ${err.message}` }, 502);
+    }
   },
 };

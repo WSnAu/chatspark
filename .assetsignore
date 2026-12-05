@@ -1,0 +1,14 @@
+.git
+.github
+.code
+.env
+.env.*
+.gitignore
+.nojekyll
+.assetsignore
+api
+functions
+worker
+README.md
+vercel.json
+wrangler.jsonc
