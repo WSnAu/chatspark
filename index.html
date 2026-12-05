@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="语桥">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <title>语桥 ChatSpark</title>
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./css/apple-design.css">
+</head>
+<body>
+  <!-- Sticky Liquid Glass Top Bar -->
+  <header class="top-nav" id="top-nav">
+    <div class="top-nav-inner">
+      <button type="button" class="nav-pill-btn" id="btn-nav-partner" aria-label="切换相亲对象">
+        <span class="avatar-dot" id="nav-avatar-dot">满</span>
+        <span class="nav-partner-name" id="nav-partner-name">林小满</span>
+        <svg class="sf-icon sf-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4.5 6.2L8 9.7L11.5 6.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+
+      <div class="nav-compact-title" id="nav-compact-title">今日灵感</div>
+
+      <button type="button" class="icon-btn-44" id="btn-nav-settings" aria-label="打开本地与设置">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 15a3 3 0 100-6 3 3 0 000 6z" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.08a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.08a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Scroll Container -->
+  <main class="app-main" id="app-main">
+    <!-- iOS Add to Home Screen Tip Banner (Shown only in iOS Safari non-standalone) -->
+    <section class="ios-install-banner hidden" id="ios-install-banner" aria-label="添加到主屏幕引导">
+      <div class="ios-install-content">
+        <img src="./icons/apple-touch-icon.png" alt="语桥图标" class="ios-install-icon">
+        <div class="ios-install-text">
+          <strong>添加到 iPhone 主屏幕</strong>
+          <p>点击 Safari 底部「分享」按钮，选择「添加到主屏幕」，即可全屏如原生 App 般使用。</p>
+        </div>
+        <button type="button" class="icon-btn-44" id="btn-dismiss-install" aria-label="关闭提示">
+          <svg class="sf-icon sf-icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- VIEW 1: 今日灵感 -->
+    <section class="view-section active" id="view-daily" data-title="今日灵感">
+      <div class="page-header-row">
+        <h1 class="large-title">今日灵感</h1>
+        <span class="status-badge" id="daily-api-badge">演示模式可用</span>
+      </div>
+
+      <!-- Active Partner Overview Card -->
+      <div class="card partner-summary-card" id="daily-partner-card">
+        <div class="partner-summary-top">
+          <div class="partner-summary-main">
+            <div class="avatar-circle" id="daily-avatar">满</div>
+            <div>
+              <div class="partner-name-line">
+                <span class="headline" id="daily-partner-name">林小满</span>
+                <span class="stage-pill" id="daily-partner-stage">熟悉好感</span>
+              </div>
+              <div class="subhead text-secondary" id="daily-partner-meta">杭州·西湖区 · 设计师 · 2 个待回访细节</div>
+            </div>
+          </div>
+          <button type="button" class="ghost-btn-44" id="btn-switch-partner">切换</button>
+        </div>
+        <div class="taboo-strip hidden" id="daily-taboo-strip"></div>
+      </div>
+
+      <!-- Local Intel Summary Strip -->
+      <div class="card weather-radar-card" id="daily-intel-card">
+        <div class="intel-card-top">
+          <div class="intel-title-group">
+            <span class="intel-city-pill" id="daily-intel-city">
+              <svg class="sf-icon sf-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 14s5-4.4 5-8a5 5 0 10-10 0c0 3.6 5 8 5 8z" stroke="currentColor" stroke-width="1.5"/>
+                <circle cx="8" cy="6" r="1.5" fill="currentColor"/>
+              </svg>
+              <span id="daily-city-label">杭州</span>
+            </span>
+            <span class="headline tabular-nums" id="daily-weather-temp">--°C</span>
+            <span class="subhead text-secondary" id="daily-weather-desc">点击刷新获取本地实时天气与美食</span>
+          </div>
+          <button type="button" class="icon-btn-44" id="btn-refresh-intel" aria-label="刷新本地情报">
+            <svg class="sf-icon" id="icon-refresh-intel" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M21 12a9 9 0 11-2.64-6.36" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M21 3v6h-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="intel-signals-row" id="daily-intel-signals"></div>
+      </div>
+
+      <!-- Topic Scope Segmented Control -->
+      <div class="control-block">
+        <div class="section-label">话题范围配比（本地 + 通用）</div>
+        <div class="segmented-control" id="scope-segmented" role="tablist" aria-label="话题范围">
+          <div class="segmented-thumb" id="scope-thumb"></div>
+          <button type="button" class="segmented-btn active" data-scope="mixed" role="tab" aria-selected="true">智能混合</button>
+          <button type="button" class="segmented-btn" data-scope="local" role="tab" aria-selected="false">聚焦本地</button>
+          <button type="button" class="segmented-btn" data-scope="universal" role="tab" aria-selected="false">跨地域通用</button>
+        </div>
+      </div>
+
+      <!-- Tone & Context Chips -->
+      <div class="card composer-card">
+        <div class="composer-group">
+          <div class="composer-label">表达语感</div>
+          <div class="chip-scroll" id="tone-chips">
+            <button type="button" class="pill-chip active" data-tone="warm">温和真诚</button>
+            <button type="button" class="pill-chip" data-tone="humorous">轻松幽默</button>
+            <button type="button" class="pill-chip" data-tone="artsy">松弛文艺</button>
+            <button type="button" class="pill-chip" data-tone="playful">微甜调侃</button>
+          </div>
+        </div>
+
+        <div class="composer-separator"></div>
+
+        <div class="composer-group">
+          <div class="composer-label">当下情境（可多选）</div>
+          <div class="chip-wrap" id="mood-chips">
+            <button type="button" class="pill-chip" data-mood="刚下班放松">刚下班放松</button>
+            <button type="button" class="pill-chip" data-mood="周末临近">周末临近</button>
+            <button type="button" class="pill-chip" data-mood="刚吃到好吃的">刚吃到好吃的</button>
+            <button type="button" class="pill-chip" data-mood="顺势铺垫约见面">顺势铺垫约见面</button>
+            <button type="button" class="pill-chip" data-mood="几天没聊自然破冰">几天没聊破冰</button>
+          </div>
+        </div>
+
+        <div class="composer-separator"></div>
+
+        <div class="composer-group">
+          <label class="composer-label" for="daily-custom-context">补充一句当前背景（选填）</label>
+          <input type="text" id="daily-custom-context" class="ios-input" placeholder="例如：她昨晚说加班很晚，或刚下过一场雨">
+        </div>
+      </div>
+
+      <!-- Primary CTA -->
+      <div class="cta-stack">
+        <button type="button" class="ios-btn-primary" id="btn-generate-daily">
+          <svg class="sf-icon sf-icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 2l1.8 4.8L16.5 8.5l-4.7 1.7L10 15l-1.8-4.8L3.5 8.5l4.7-1.7L10 2z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          </svg>
+          <span>生成 5 个今日话题灵感</span>
+        </button>
+      </div>
+
+      <!-- Generated Topics Feed -->
+      <div class="section-header-row" id="daily-results-header">
+        <h2 class="title-3">推荐开场与切入思路</h2>
+        <span class="footnote text-secondary" id="daily-results-time"></span>
+      </div>
+      <div class="topics-list" id="daily-topics-list"></div>
+    </section>
+
+    <!-- VIEW 2: 延伸树 -->
+    <section class="view-section" id="view-tree" data-title="延伸树">
+      <div class="page-header-row">
+        <h1 class="large-title">延伸树</h1>
+      </div>
+
+      <!-- Quick Topic Input -->
+      <div class="card">
+        <div class="composer-group">
+          <label class="composer-label" for="tree-topic-input">输入任何想聊的切入点或她刚发的动态</label>
+          <textarea id="tree-topic-input" class="ios-textarea" rows="2" placeholder="例如：她发朋友圈说去看了日落，或者想从聊宠物延伸到周末约出来"></textarea>
+        </div>
+        <div class="composer-separator"></div>
+        <div class="tree-input-actions">
+          <span class="footnote text-secondary" id="tree-active-partner-tip">针对：林小满</span>
+          <button type="button" class="ios-btn-primary compact" id="btn-generate-tree">生成延伸分支树</button>
+        </div>
+      </div>
+
+      <!-- Active Tree Container -->
+      <div id="tree-stage"></div>
+
+      <!-- Saved / Recent Trees -->
+      <div class="section-header-row">
+        <h2 class="title-3">历史延伸树记录</h2>
+        <span class="footnote text-secondary" id="tree-history-count"></span>
+      </div>
+      <div class="inset-group" id="tree-history-list"></div>
+    </section>
+
+    <!-- VIEW 3: 对象档案 -->
+    <section class="view-section" id="view-profiles" data-title="对象档案">
+      <div class="page-header-row">
+        <h1 class="large-title">对象档案</h1>
+        <button type="button" class="ios-btn-tinted" id="btn-new-profile">+ 新建对象</button>
+      </div>
+
+      <!-- Partner Selector Chips -->
+      <div class="chip-scroll profile-switcher-row" id="profiles-chip-row"></div>
+
+      <!-- Active Partner Profile Detail -->
+      <div id="profile-detail-container"></div>
+    </section>
+
+    <!-- VIEW 4: 本地雷达与设置 -->
+    <section class="view-section" id="view-radar" data-title="本地与设置">
+      <div class="page-header-row">
+        <h1 class="large-title">本地与设置</h1>
+      </div>
+
+      <!-- Section 1: Region & Local Intel Radar -->
+      <div class="section-label-grouped">我的地区与实时情报雷达</div>
+      <div class="inset-group">
+        <div class="group-row">
+          <div class="row-label">当前地区</div>
+          <div class="row-value-wrap">
+            <span class="headline" id="settings-city-display">杭州 · 西湖区</span>
+            <button type="button" class="ios-btn-tinted small" id="btn-gps-locate">当前定位</button>
+          </div>
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="city-search-input">切换城市或常去商圈</label>
+          <div class="inline-search-row">
+            <input type="text" id="city-search-input" class="ios-input" placeholder="输入城市名（如：上海、成都、南山区）">
+            <button type="button" class="ios-btn-tinted small" id="btn-search-city">搜索</button>
+          </div>
+          <div class="city-search-results hidden" id="city-search-results"></div>
+          <div class="chip-scroll quick-cities" id="quick-city-chips"></div>
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="my-district-input">精细商圈补充（选填）</label>
+          <input type="text" id="my-district-input" class="ios-input" placeholder="如：西湖区、南山海岸城、朝阳区">
+        </div>
+      </div>
+
+      <!-- Live Radar Preview Card -->
+      <div class="section-header-row">
+        <h2 class="title-3">本地雷达实时预览</h2>
+        <button type="button" class="ghost-btn-44" id="btn-radar-refresh-all">立即刷新</button>
+      </div>
+      <div class="card radar-preview-card" id="radar-preview-card"></div>
+
+      <!-- My Saved Local Spots -->
+      <div class="section-label-grouped">我的私藏本地好店（优先融入推荐，零编造）</div>
+      <div class="inset-group">
+        <div class="group-row stack">
+          <div class="inline-search-row">
+            <input type="text" id="custom-spot-input" class="ios-input" placeholder="添加真实好店/去处（如：山海茶室 · 安静好聊）">
+            <button type="button" class="ios-btn-tinted small" id="btn-add-custom-spot">添加</button>
+          </div>
+          <div class="chip-wrap" id="custom-spots-list"></div>
+        </div>
+      </div>
+
+      <!-- Section 2: DeepSeek / LLM Zero-Leak Security Config -->
+      <div class="section-label-grouped">DeepSeek 大模型与零泄露安全连接</div>
+      <div class="card security-banner" id="security-status-banner"></div>
+      <div class="inset-group">
+        <div class="group-row stack">
+          <label class="row-label" for="setting-conn-mode">连接模式</label>
+          <select id="setting-conn-mode" class="ios-select">
+            <option value="same-origin">同域安全代理 /api/proxy（Vercel / 本地预览推荐，Key 零暴露）</option>
+            <option value="worker">自定义 Cloudflare Worker 网关（纯 GitHub Pages 推荐）</option>
+            <option value="direct">浏览器直连模式（仅限 OpenRouter 等支持 CORS 的网关）</option>
+          </select>
+        </div>
+        <div class="group-row stack hidden" id="row-worker-url">
+          <label class="row-label" for="setting-worker-url">Cloudflare Worker 地址</label>
+          <input type="url" id="setting-worker-url" class="ios-input" placeholder="https://your-worker.workers.dev">
+        </div>
+        <div class="group-row stack" id="row-access-code">
+          <label class="row-label" for="setting-access-code">私人访问口令（APP_ACCESS_CODE）</label>
+          <input type="password" id="setting-access-code" class="ios-input" placeholder="若服务端已设置访问口令，在此输入一次即可">
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="setting-model">模型名称</label>
+          <input type="text" id="setting-model" class="ios-input" placeholder="deepseek-chat">
+          <div class="chip-scroll" id="model-preset-chips">
+            <button type="button" class="pill-chip" data-model="deepseek-chat">deepseek-chat</button>
+            <button type="button" class="pill-chip" data-model="deepseek-reasoner">deepseek-reasoner</button>
+            <button type="button" class="pill-chip" data-model="qwen-plus">qwen-plus</button>
+            <button type="button" class="pill-chip" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+          </div>
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="setting-api-base">API 接口地址（服务端已托管 DeepSeek 时可留空）</label>
+          <input type="url" id="setting-api-base" class="ios-input" placeholder="https://api.deepseek.com/chat/completions">
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="setting-api-key">个人 API Key（服务端已配置 DEEPSEEK_API_KEY 时无需填写）</label>
+          <input type="password" id="setting-api-key" class="ios-input" placeholder="仅保存在本机浏览器 localStorage，不上传 GitHub">
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="setting-amap-key">高德 Web 服务 Key（选填，用于国内更精准周边美食）</label>
+          <input type="password" id="setting-amap-key" class="ios-input" placeholder="不填也可免费使用 OpenStreetMap 周边雷达">
+        </div>
+        <div class="group-row action-row">
+          <button type="button" class="ios-btn-primary" id="btn-test-connection">测试安全连接</button>
+        </div>
+      </div>
+
+      <!-- Section 3: My Persona -->
+      <div class="section-label-grouped">我的个人画像（让分享型话题更贴合你）</div>
+      <div class="inset-group">
+        <div class="group-row stack">
+          <label class="row-label" for="my-occupation-input">我的职业 / 日常状态</label>
+          <input type="text" id="my-occupation-input" class="ios-input" placeholder="例如：互联网产品/工程师，朝九晚六偶尔加班">
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="my-hobbies-input">我的真实兴趣（用逗号分隔）</label>
+          <input type="text" id="my-hobbies-input" class="ios-input" placeholder="例如：羽毛球, 探店美食, 摄影, 自驾">
+        </div>
+        <div class="group-row stack">
+          <label class="row-label" for="my-vibe-input">我希望呈现的沟通风格</label>
+          <input type="text" id="my-vibe-input" class="ios-input" placeholder="例如：真诚不油腻、带一点冷幽默、注重倾听">
+        </div>
+      </div>
+
+      <!-- Section 4: Appearance & Data Backup -->
+      <div class="section-label-grouped">外观模式与本机隐私备份</div>
+      <div class="inset-group">
+        <div class="group-row stack">
+          <div class="row-label">界面外观</div>
+          <div class="segmented-control" id="theme-segmented" role="tablist" aria-label="界面外观">
+            <div class="segmented-thumb" id="theme-thumb"></div>
+            <button type="button" class="segmented-btn" data-theme="system" role="tab">跟随系统</button>
+            <button type="button" class="segmented-btn" data-theme="light" role="tab">浅色</button>
+            <button type="button" class="segmented-btn" data-theme="dark" role="tab">深色</button>
+          </div>
+        </div>
+        <div class="group-row">
+          <button type="button" class="row-action-btn" id="btn-export-backup">导出 JSON 备份（存至 iPhone 文件/iCloud）</button>
+        </div>
+        <div class="group-row">
+          <label class="row-action-btn" for="input-import-backup" style="cursor:pointer;">
+            导入恢复 JSON 备份
+            <input type="file" id="input-import-backup" accept=".json,application/json" class="hidden">
+          </label>
+        </div>
+        <div class="group-row">
+          <button type="button" class="row-action-btn destructive" id="btn-reset-demo">恢复初始演示数据</button>
+        </div>
+      </div>
+      <p class="footer-caption">语桥 ChatSpark · 数据全部保存在本机 · 遵循 Apple Human Interface Guidelines</p>
+    </section>
+  </main>
+
+  <!-- Floating Liquid Glass Bottom Tab Bar -->
+  <nav class="tab-bar" id="bottom-tab-bar" aria-label="主导航">
+    <div class="tab-bar-pill">
+      <button type="button" class="tab-item active" data-tab="view-daily" aria-label="今日灵感">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3l2.2 5.6L20 10.8l-5.8 2.2L12 18.6l-2.2-5.6L4 10.8l5.8-2.2L12 3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <span>今日灵感</span>
+      </button>
+      <button type="button" class="tab-item" data-tab="view-tree" aria-label="延伸树">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="6" cy="6" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="18" cy="7" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="18" cy="17" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M8.5 6h7M6 8.5V15a2 2 0 002 2h7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>延伸树</span>
+      </button>
+      <button type="button" class="tab-item" data-tab="view-profiles" aria-label="对象档案">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M5 19.5c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>对象档案</span>
+      </button>
+      <button type="button" class="tab-item" data-tab="view-radar" aria-label="本地与设置">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 21s6-5.2 6-10a6 6 0 10-12 0c0 4.8 6 10 6 10z" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="12" cy="11" r="2" stroke="currentColor" stroke-width="1.8"/>
+        </svg>
+        <span>本地雷达</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Reusable iOS Bottom Sheet Modal -->
+  <div class="sheet-backdrop hidden" id="sheet-backdrop" aria-hidden="true">
+    <div class="ios-sheet" id="ios-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h2 class="headline" id="sheet-title">弹窗标题</h2>
+        <button type="button" class="icon-btn-44 sheet-close" id="btn-sheet-close" aria-label="关闭弹窗">
+          <svg class="sf-icon sf-icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- Liquid Glass Toast -->
+  <div class="ios-toast hidden" id="ios-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

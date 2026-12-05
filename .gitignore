@@ -1,0 +1,18 @@
+# 环境变量与真实密钥（严禁提交到 GitHub）
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# 本地运行数据库与日志
+*.db
+*.sqlite
+*.log
+.code/*.log
+
+# Python / 系统垃圾文件
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
