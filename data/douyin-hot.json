@@ -1,0 +1,67 @@
+{
+  "updatedAt": "2026-12-05T18:30+08:00",
+  "source": "抖音热榜初始快照",
+  "focusCity": "赣州",
+  "cities": {
+    "赣州": [
+      {
+        "title": "赣州江南宋城夜游与章江边散步",
+        "hotValue": "同城常谈",
+        "tag": "同城",
+        "source": "抖音本地向导",
+        "url": "https://www.douyin.com/search/%E8%B5%A3%E5%B7%9E%E6%B1%9F%E5%8D%97%E5%AE%8B%E5%9F%8E"
+      },
+      {
+        "title": "赣南脐橙季与街头现榨橙汁摊",
+        "hotValue": "应季风味",
+        "tag": "同城",
+        "source": "抖音本地向导",
+        "url": "https://www.douyin.com/search/%E8%B5%A3%E5%8D%97%E8%84%90%E6%A9%99"
+      },
+      {
+        "title": "章贡区老街烫皮、薯包米果与夜宵档",
+        "hotValue": "同城美食",
+        "tag": "同城",
+        "source": "抖音本地向导",
+        "url": "https://www.douyin.com/search/%E8%B5%A3%E5%B7%9E%E7%BE%8E%E9%A3%9F%E6%8E%A2%E5%BA%97"
+      }
+    ]
+  },
+  "national": [
+    {
+      "title": "冬日下班后的热汤与小馆子幸福感",
+      "hotValue": "182.4万",
+      "tag": "热",
+      "source": "抖音热榜",
+      "url": "https://www.douyin.com/search/%E5%86%AC%E6%97%A5%E7%83%AD%E6%B1%A4%E5%B0%8F%E9%A6%86%E5%AD%90"
+    },
+    {
+      "title": "最近大家都在单曲循环的温柔老歌",
+      "hotValue": "146.0万",
+      "tag": "荐",
+      "source": "抖音热榜",
+      "url": "https://www.douyin.com/search/%E5%8D%95%E6%9B%B2%E5%BE%AA%E7%8E%AF%E8%80%81%E6%AD%8C"
+    },
+    {
+      "title": "周末去菜市场买花和小众咖啡馆放空",
+      "hotValue": "118.5万",
+      "tag": "生活",
+      "source": "抖音热榜",
+      "url": "https://www.douyin.com/search/%E5%91%A8%E6%9C%AB%E5%92%96%E5%95%A1%E9%A6%86"
+    },
+    {
+      "title": "今年最治愈的一部院线电影讨论",
+      "hotValue": "94.2万",
+      "tag": "娱乐",
+      "source": "抖音热榜",
+      "url": "https://www.douyin.com/search/%E6%B2%BB%E6%84%88%E7%94%B5%E5%BD%B1"
+    },
+    {
+      "title": "如果多出一天假期你更想出门还是宅家",
+      "hotValue": "81.7万",
+      "tag": "热议",
+      "source": "抖音热榜",
+      "url": "https://www.douyin.com/search/%E5%91%A8%E6%9C%AB%E5%AE%85%E5%AE%B6%E8%BF%98%E6%98%AF%E5%87%BA%E9%97%A8"
+    }
+  ]
+}

@@ -1,14 +1,15 @@
-const CACHE_NAME = 'chatspark-shell-v2.2.0';
+const CACHE_NAME = 'chatspark-editorial-v3.0.0';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/apple-design.css',
+  './css/editorial.css',
   './js/storage.js',
   './js/local-intel.js',
   './js/prompts.js',
   './js/llm.js',
   './js/app.js',
+  './data/douyin-hot.json',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -28,25 +29,42 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never intercept API proxy, LLM endpoints, weather/POI or cross-origin requests
-  if (
-    event.request.method !== 'GET' ||
-    url.origin !== self.location.origin ||
-    url.pathname.startsWith('/api/')
-  ) {
+  // Only handle same-origin GET requests; never touch external LLM/weather/POI APIs
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) {
     return;
   }
 
-  // Cache-First + Stale-While-Revalidate so poor-signal / offline launches open instantly
+  // Network-First for Douyin hotspots JSON so users always see latest scheduled update when online
+  if (url.pathname.endsWith('/data/douyin-hot.json')) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        try {
+          const fresh = await fetchWithTimeout(event.request, 5000);
+          if (fresh && fresh.status === 200) {
+            cache.put('./data/douyin-hot.json', fresh.clone());
+            return fresh;
+          }
+        } catch {
+          // Fall back to cache
+        }
+        return (await cache.match('./data/douyin-hot.json')) || Response.error();
+      })()
+    );
+    return;
+  }
+
+  // Stale-While-Revalidate for app shell
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);

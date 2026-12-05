@@ -1,46 +1,99 @@
-// 语桥 ChatSpark — 大模型客户端（支持零泄露服务端托管模式 / Worker / 直连）
+// 语桥 ChatSpark — 纯前端本机 API Key 直连客户端（零第三方服务器中转）
 
-export function resolveEndpointUrl(settings) {
-  if (settings.connectionMode === 'worker' && settings.proxyUrl) {
-    return settings.proxyUrl.replace(/\/+$/, '');
-  }
-  if (settings.connectionMode === 'same-origin') {
-    return '/api/proxy';
-  }
-  return settings.apiBaseUrl || 'https://api.deepseek.com/chat/completions';
+export const LLM_PROVIDERS = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek 官方',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://api.deepseek.com/chat/completions',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    note: '使用你在 DeepSeek 开放平台申请的 API Key，仅保存在本机。',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter（免跨域）',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+    defaultModel: 'deepseek/deepseek-chat',
+    models: ['deepseek/deepseek-chat', 'deepseek/deepseek-r1', 'google/gemini-2.5-flash'],
+    note: '原生支持浏览器直连调用 DeepSeek，适合纯静态网页稳定访问。',
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://api.siliconflow.cn/v1/chat/completions',
+    defaultModel: 'deepseek-ai/DeepSeek-V3',
+    models: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-72B-Instruct'],
+    note: '国内节点可充值的 DeepSeek 模型接口。',
+  },
+  {
+    id: 'dashscope',
+    name: '阿里云百炼',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    defaultModel: 'deepseek-v3',
+    models: ['deepseek-v3', 'qwen-plus', 'qwen-max'],
+    note: '阿里云百炼 OpenAI 兼容模式，支持调用 DeepSeek-V3 与通义千问。',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini（免跨域）',
+    protocol: 'gemini',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    note: '原生支持手机浏览器直连，使用 Google AI Studio API Key。',
+  },
+  {
+    id: 'moonshot',
+    name: 'Kimi / Moonshot',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://api.moonshot.cn/v1/chat/completions',
+    defaultModel: 'moonshot-v1-8k',
+    models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+    note: '月之暗面 OpenAI 兼容接口。',
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    defaultModel: 'glm-4-flash',
+    models: ['glm-4-flash', 'glm-4-plus'],
+    note: '智谱开放平台对话接口。',
+  },
+  {
+    id: 'custom',
+    name: '自定义兼容接口',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://api.deepseek.com/chat/completions',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat'],
+    note: '填写任意支持浏览器 CORS 的 OpenAI 兼容接口或中转地址。',
+  },
+];
+
+export function getProviderConfig(providerId) {
+  return LLM_PROVIDERS.find((p) => p.id === providerId) || LLM_PROVIDERS[0];
 }
 
-export async function probeProxyStatus(settings) {
-  if (settings.connectionMode === 'direct') {
-    return {
-      proxyAvailable: false,
-      serverKeyConfigured: false,
-      accessCodeRequired: false,
-      amapConfigured: false,
-      defaultModel: settings.model || 'deepseek-chat',
-    };
-  }
-  const base = resolveEndpointUrl(settings);
+export function normalizeChatEndpoint(rawUrl) {
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return 'https://api.deepseek.com/chat/completions';
+  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/v1$/i.test(clean)) return `${clean}/chat/completions`;
+  // e.g. https://api.deepseek.com -> https://api.deepseek.com/chat/completions
   try {
-    const res = await fetch(`${base}?action=status`, { signal: AbortSignal.timeout(4500) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    return {
-      proxyAvailable: true,
-      serverKeyConfigured: Boolean(data.serverKeyConfigured),
-      accessCodeRequired: Boolean(data.accessCodeRequired),
-      amapConfigured: Boolean(data.amapConfigured),
-      defaultModel: data.defaultModel || 'deepseek-chat',
-    };
+    const u = new URL(clean);
+    if (!u.pathname || u.pathname === '/') {
+      return `${clean}/chat/completions`;
+    }
   } catch {
-    return {
-      proxyAvailable: false,
-      serverKeyConfigured: false,
-      accessCodeRequired: false,
-      amapConfigured: false,
-      defaultModel: settings.model || 'deepseek-chat',
-    };
+    return clean;
   }
+  return clean;
 }
 
 export function parseStrictJSON(rawText) {
@@ -48,7 +101,6 @@ export function parseStrictJSON(rawText) {
     throw new Error('模型返回内容为空');
   }
   let cleaned = rawText.trim();
-  // Strip ```json ... ``` fences
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenceMatch) {
     cleaned = fenceMatch[1].trim();
@@ -56,7 +108,6 @@ export function parseStrictJSON(rawText) {
   try {
     return JSON.parse(cleaned);
   } catch {
-    // Extract outermost JSON object or array
     const firstBrace = cleaned.indexOf('{');
     const firstBracket = cleaned.indexOf('[');
     let start = -1;
@@ -72,96 +123,167 @@ export function parseStrictJSON(rawText) {
       const slice = cleaned.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1');
       return JSON.parse(slice);
     }
-    throw new Error('模型返回非合法 JSON 格式，请重试');
+    throw new Error('模型返回格式异常，请点按钮重试一次');
   }
 }
 
-export async function callLLM({ messages, settings, temperature = 0.8, maxTokens = 1800, expectJson = true }) {
-  const endpoint = resolveEndpointUrl(settings);
-  const isDirect = settings.connectionMode === 'direct';
-  const targetUrl = settings.apiBaseUrl || 'https://api.deepseek.com/chat/completions';
+async function callGeminiDirect({ messages, settings, temperature, maxTokens }) {
+  const apiKey = (settings.apiKey || '').trim();
+  const base = (settings.apiBaseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+  const model = (settings.model || 'gemini-2.5-flash').trim();
+  const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const headers = {
-    'Content-Type': 'application/json',
-  };
-  if (settings.accessCode && !isDirect) {
-    headers['X-Access-Code'] = settings.accessCode;
-  }
-  // In server-managed mode, apiKey can stay blank so ZERO secrets ever cross the browser!
-  if (settings.apiKey && settings.apiKey.trim()) {
-    headers['Authorization'] = `Bearer ${settings.apiKey.trim()}`;
-  }
+  const systemParts = messages
+    .filter((m) => m.role === 'system')
+    .map((m) => ({ text: m.content }));
+  const contents = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
 
   const payload = {
-    model: settings.model || 'deepseek-chat',
-    messages,
-    temperature,
-    max_tokens: maxTokens,
+    contents,
+    generationConfig: {
+      temperature,
+      maxOutputTokens: maxTokens,
+    },
   };
-  if (!isDirect) {
-    payload.targetUrl = targetUrl;
+  if (systemParts.length > 0) {
+    payload.systemInstruction = { parts: systemParts };
   }
 
   let res;
   try {
     res = await fetch(endpoint, {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (err) {
+    if (err.name === 'TimeoutError') throw new Error('请求超时，请检查手机网络后再试');
+    throw new Error('无法直连 Gemini 接口，请确认网络环境可达');
+  }
+
+  const rawText = await res.text();
+  let data = {};
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    // keep empty
+  }
+
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      throw new Error(data.error?.message || `Gemini 密钥或权限校验未通过（${res.status}）`);
+    }
+    if (res.status === 429) {
+      throw new Error('请求过于频繁（429），请稍等几秒再试');
+    }
+    throw new Error(data.error?.message || `请求失败（HTTP ${res.status}）`);
+  }
+
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text = parts.map((p) => p.text || '').join('').trim();
+  if (!text) throw new Error('模型未返回有效文本');
+  return text;
+}
+
+async function callOpenAIDirect({ messages, settings, temperature, maxTokens }) {
+  const apiKey = (settings.apiKey || '').trim();
+  const endpoint = normalizeChatEndpoint(settings.apiBaseUrl);
+  const model = (settings.model || 'deepseek-chat').trim();
+
+  const payload = {
+    model,
+    messages,
+    max_tokens: maxTokens,
+  };
+  // deepseek-reasoner ignores/rejects temperature in some versions
+  if (!/reasoner/i.test(model)) {
+    payload.temperature = temperature;
+  }
+
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(45000),
     });
   } catch (err) {
     if (err.name === 'TimeoutError') {
-      throw new Error('请求超时，请检查网络或稍后再试');
+      throw new Error('请求超时，请检查手机网络或稍后再试');
     }
-    throw new Error('网络或跨域连接被拦截：建议在设置中使用同域安全代理或 Cloudflare Worker');
+    throw new Error(
+      '浏览器直连被当前接口的跨域策略（CORS）或网络拦截。若使用 DeepSeek 官方接口在 Safari 被拦，可在设置中填入支持 CORS 的兼容中转地址，或切到 OpenRouter / Gemini。'
+    );
   }
 
-  const rawBody = await res.text();
+  const rawText = await res.text();
   let data = {};
   try {
-    data = JSON.parse(rawBody);
+    data = JSON.parse(rawText);
   } catch {
-    // Keep empty
+    // keep empty
   }
 
   if (!res.ok) {
     if (res.status === 401) {
-      throw new Error(data.error || '访问口令或 API Key 无效（401），请在「本地与设置」核对');
+      throw new Error('API Key 无效或已过期（401），请核对后重试');
     }
     if (res.status === 402) {
-      throw new Error('DeepSeek 账户余额不足（402），请检查额度');
+      throw new Error('账户余额不足（402），请检查 DeepSeek 或对应平台额度');
     }
     if (res.status === 429) {
       throw new Error('请求过于频繁（429），请稍等几秒再试');
     }
-    throw new Error(data.error?.message || data.error || `请求失败（HTTP ${res.status}）`);
+    throw new Error(data.error?.message || data.message || `请求失败（HTTP ${res.status}）`);
   }
 
   const content = data?.choices?.[0]?.message?.content;
   if (!content) {
     throw new Error('模型未返回有效文本');
   }
-  return expectJson ? parseStrictJSON(content) : content;
+  return content;
+}
+
+export async function callLLM({ messages, settings, temperature = 0.8, maxTokens = 1800, expectJson = true }) {
+  const apiKey = (settings.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('请先在右上角设置中输入你的 API Key');
+  }
+  const provider = getProviderConfig(settings.provider);
+  const isGemini = provider.protocol === 'gemini' || /generativelanguage\.googleapis\.com/i.test(settings.apiBaseUrl || '');
+
+  const rawContent = isGemini
+    ? await callGeminiDirect({ messages, settings, temperature, maxTokens })
+    : await callOpenAIDirect({ messages, settings, temperature, maxTokens });
+
+  return expectJson ? parseStrictJSON(rawContent) : rawContent;
 }
 
 export async function testConnection(settings) {
-  const status = await probeProxyStatus(settings);
-  if (settings.connectionMode !== 'direct' && !status.proxyAvailable) {
-    throw new Error('未能连接到代理网关（当前若为纯 GitHub Pages 静态页，请切换并配置 Cloudflare Worker 地址）');
+  if (!(settings.apiKey || '').trim()) {
+    throw new Error('请先输入你的 API Key');
   }
-  if (!status.serverKeyConfigured && !(settings.apiKey || '').trim()) {
-    throw new Error('服务端未配置环境变量密钥，且本地也未填写 API Key');
-  }
+  const t0 = performance.now();
   const reply = await callLLM({
     settings,
     expectJson: false,
     temperature: 0.2,
-    maxTokens: 20,
+    maxTokens: 24,
     messages: [
       { role: 'system', content: '你是一个连接测试助手。' },
       { role: 'user', content: '请只回复“连接正常”四个字。' },
     ],
   });
-  return { status, reply: reply.trim() };
+  const latencyMs = Math.round(performance.now() - t0);
+  return { reply: reply.trim(), latencyMs };
 }

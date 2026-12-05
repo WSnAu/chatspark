@@ -1,13 +1,13 @@
 {
-  "name": "语桥 ChatSpark — 相亲话题与延伸军师",
+  "name": "语桥 · 私人聊天手账",
   "short_name": "语桥",
-  "description": "面向 iPhone 的相亲日常话题推荐、地区情报感知与交互式话题延伸树助手",
+  "description": "纯本地托管的相亲日常话题灵感、抖音本地热点与接话推演手账",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F2F2F7",
-  "theme_color": "#F2F2F7",
+  "background_color": "#F5F2EB",
+  "theme_color": "#F5F2EB",
   "lang": "zh-CN",
   "icons": [
     {

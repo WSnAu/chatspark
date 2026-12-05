@@ -1,5 +1,6 @@
-// 语桥 ChatSpark — 本机隐私存储层（IndexedDB/localStorage + JSON 备份）
-const STORAGE_KEY = 'chatspark_state_v2';
+// 语桥 ChatSpark — 本机存储层（支持 v2 -> v3 无损迁移）
+const STORAGE_KEY = 'chatspark_state_v3';
+const LEGACY_STORAGE_KEY = 'chatspark_state_v2';
 
 export const STAGE_LABELS = {
   icebreak: '破冰初识',
@@ -25,27 +26,25 @@ export function generateId(prefix = 'id') {
 export function createDefaultState() {
   const demoProfileId = 'prof_demo_xiaoman';
   return {
-    version: 2,
+    version: 3,
     myProfile: {
-      city: '杭州',
-      district: '西湖区',
-      lat: 30.2741,
-      lon: 120.1551,
-      occupation: '产品与技术工作，日常作息规律',
-      hobbies: ['探店美食', '羽毛球', '城市散步', '看电影'],
+      city: '赣州',
+      province: '江西',
+      district: '章贡区',
+      lat: 25.8318,
+      lon: 114.9336,
+      occupation: '日常工作规律，周末喜欢到处走走',
+      hobbies: ['寻味小吃', '羽毛球', '江边散步', '看电影'],
       vibe: '真诚松弛、不油腻、带一点冷幽默',
       defaultTone: 'warm',
       cityManuallyPicked: false,
-      savedSpots: ['青芝坞安静小馆', '西湖边午后咖啡'],
+      savedSpots: ['郁孤台历史文化街区', '章江边晚风步道'],
     },
     settings: {
-      connectionMode: 'same-origin', // same-origin | worker | direct
-      proxyUrl: '',
-      accessCode: '',
+      provider: 'deepseek',
       apiBaseUrl: 'https://api.deepseek.com/chat/completions',
       apiKey: '',
       model: 'deepseek-chat',
-      amapKey: '',
       theme: 'system', // system | light | dark
       dismissedInstallBanner: false,
     },
@@ -55,27 +54,27 @@ export function createDefaultState() {
         id: demoProfileId,
         name: '林小满',
         stage: 'familiar',
-        city: '杭州',
-        district: '西湖区',
-        lat: 30.2741,
-        lon: 120.1551,
-        occupation: '平面设计师 · 作息偏晚，周末爱逛展',
-        foodPrefs: ['清淡本帮菜', '桂花拿铁', '微辣川菜'],
-        interests: ['摄影看展', '猫狗宠物', 'Citywalk', '独立音乐'],
+        city: '赣州',
+        district: '章贡区',
+        lat: 25.8318,
+        lon: 114.9336,
+        occupation: '平面设计师 · 作息偏晚，周末爱逛街区拍照',
+        foodPrefs: ['清淡小炒', '烫皮', '桂花拿铁', '微辣赣菜'],
+        interests: ['摄影看展', '猫狗宠物', '老街散步', '独立音乐'],
         taboos: ['忌聊前任', '不喜欢被催婚说教'],
-        notes: '第一次见面聊得比较自然，说话温和但回复节奏不算特别快，适合用生活切片引导她分享。',
+        notes: '第一次见面聊得比较自然，说话温和但回复节奏不算快，适合用具体的生活小事切入。',
         hooks: [
           {
             id: 'hook_demo_1',
-            content: '上次提到这周想去美术馆看新展',
-            triggerHint: '周五晚或周末上午问她逛得怎么样',
+            content: '上次提到这周想去郁孤台附近逛逛新开的市集',
+            triggerHint: '周五傍晚或周六上午顺口问她逛得怎么样',
             status: 'pending',
             createdAt: new Date().toISOString(),
           },
           {
             id: 'hook_demo_2',
-            content: '最近在练手冲咖啡，但总觉得萃取偏酸',
-            triggerHint: '早上或午休分享咖啡日常时顺带回访',
+            content: '最近在学手冲咖啡，总觉得豆子萃取偏酸',
+            triggerHint: '下午茶或午休聊饮品时顺带回访',
             status: 'pending',
             createdAt: new Date().toISOString(),
           },
@@ -84,7 +83,7 @@ export function createDefaultState() {
     ],
     dailyTopics: {
       updatedAt: '',
-      scope: 'mixed',
+      scope: 'mixed', // mixed | local | universal
       tone: 'warm',
       items: [],
     },
@@ -96,8 +95,12 @@ export function createDefaultState() {
       weather: null,
       places: [],
       placesSource: '',
-      news: [],
-      pinnedNewsTitles: [],
+      douyinUpdatedAt: '',
+      douyinSource: '',
+      douyinLocal: [],
+      douyinNational: [],
+      pinnedHotspots: [],
+      customHotspots: [],
     },
   };
 }
@@ -105,27 +108,67 @@ export function createDefaultState() {
 function deepMergeDefaults(raw) {
   const def = createDefaultState();
   if (!raw || typeof raw !== 'object') return def;
+
+  const rawSettings = raw.settings || {};
+  const mergedSettings = {
+    provider: rawSettings.provider || def.settings.provider,
+    apiBaseUrl: rawSettings.apiBaseUrl || def.settings.apiBaseUrl,
+    apiKey: rawSettings.apiKey || '',
+    model: rawSettings.model || def.settings.model,
+    theme: ['system', 'light', 'dark'].includes(rawSettings.theme) ? rawSettings.theme : 'system',
+    dismissedInstallBanner: Boolean(rawSettings.dismissedInstallBanner),
+  };
+
+  const rawIntel = raw.localIntelCache || {};
+  const migratedPinned = Array.isArray(rawIntel.pinnedHotspots)
+    ? rawIntel.pinnedHotspots
+    : Array.isArray(rawIntel.pinnedNewsTitles)
+      ? rawIntel.pinnedNewsTitles
+      : [];
+
   return {
     ...def,
     ...raw,
+    version: 3,
     myProfile: { ...def.myProfile, ...(raw.myProfile || {}) },
-    settings: { ...def.settings, ...(raw.settings || {}) },
+    settings: mergedSettings,
     profiles: Array.isArray(raw.profiles) && raw.profiles.length > 0 ? raw.profiles : def.profiles,
     dailyTopics: { ...def.dailyTopics, ...(raw.dailyTopics || {}) },
     topicTrees: Array.isArray(raw.topicTrees) ? raw.topicTrees : [],
-    localIntelCache: { ...def.localIntelCache, ...(raw.localIntelCache || {}) },
+    localIntelCache: {
+      ...def.localIntelCache,
+      ...rawIntel,
+      pinnedHotspots: migratedPinned,
+      customHotspots: Array.isArray(rawIntel.customHotspots) ? rawIntel.customHotspots : [],
+      douyinLocal: Array.isArray(rawIntel.douyinLocal) ? rawIntel.douyinLocal : [],
+      douyinNational: Array.isArray(rawIntel.douyinNational) ? rawIntel.douyinNational : [],
+    },
   };
 }
 
 export function loadState() {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
-    const state = deepMergeDefaults(JSON.parse(raw));
-    if (!state.profiles.some((p) => p.id === state.activeProfileId)) {
-      state.activeProfileId = state.profiles[0].id;
+    const rawV3 = window.localStorage.getItem(STORAGE_KEY);
+    if (rawV3) {
+      const state = deepMergeDefaults(JSON.parse(rawV3));
+      if (!state.profiles.some((p) => p.id === state.activeProfileId)) {
+        state.activeProfileId = state.profiles[0].id;
+      }
+      return state;
     }
-    return state;
+
+    // Seamless migration from v2
+    const rawV2 = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (rawV2) {
+      const migrated = deepMergeDefaults(JSON.parse(rawV2));
+      if (!migrated.profiles.some((p) => p.id === migrated.activeProfileId)) {
+        migrated.activeProfileId = migrated.profiles[0].id;
+      }
+      saveState(migrated);
+      return migrated;
+    }
+
+    return createDefaultState();
   } catch (err) {
     console.warn('读取本地状态失败，已回退默认配置', err);
     return createDefaultState();
@@ -145,10 +188,9 @@ export function getActiveProfile(state) {
 }
 
 export function exportBackupJSON(state) {
-  // Exclude client API key from plain filename hint? User explicitly backs up their own phone state cleanly.
   const payload = {
     exportedAt: new Date().toISOString(),
-    app: 'ChatSpark-v2',
+    app: 'ChatSpark-v3',
     data: state,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
