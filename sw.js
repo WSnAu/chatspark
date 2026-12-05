@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chatspark-editorial-v3.0.0';
+const CACHE_NAME = 'chatspark-editorial-v3.2.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -15,7 +15,7 @@ const APP_SHELL = [
   './icons/icon-512.png'
 ];
 
-function fetchWithTimeout(request, timeoutMs = 6000) {
+function fetchWithTimeout(request, timeoutMs = 4000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
@@ -44,56 +44,39 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First for Douyin hotspots JSON so users always see latest scheduled update when online
-  if (url.pathname.endsWith('/data/douyin-hot.json')) {
+  // Cache-first for static PNG icons
+  if (url.pathname.endsWith('.png')) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        try {
-          const fresh = await fetchWithTimeout(event.request, 5000);
-          if (fresh && fresh.status === 200) {
-            cache.put('./data/douyin-hot.json', fresh.clone());
-            return fresh;
-          }
-        } catch {
-          // Fall back to cache
-        }
-        return (await cache.match('./data/douyin-hot.json')) || Response.error();
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        const fresh = await fetchWithTimeout(event.request, 5000).catch(() => null);
+        if (fresh && fresh.status === 200) cache.put(event.request, fresh.clone());
+        return fresh || Response.error();
       })()
     );
     return;
   }
 
-  // Stale-While-Revalidate for app shell
+  // Network-First for HTML, CSS, JS, JSON so updates appear immediately online, with instant offline fallback
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
+      try {
+        const fresh = await fetchWithTimeout(event.request, 3500);
+        if (fresh && fresh.status === 200) {
+          cache.put(event.request, fresh.clone());
+          return fresh;
+        }
+      } catch {
+        // Offline or slow timeout -> fall back to cache
+      }
       let cached = await cache.match(event.request);
       if (!cached && event.request.mode === 'navigate') {
         cached = (await cache.match('./index.html')) || (await cache.match('./'));
       }
-
-      const networkRefresh = fetchWithTimeout(event.request, 6000)
-        .then((response) => {
-          if (response && response.status === 200) {
-            cache.put(event.request, response.clone());
-          }
-          return response;
-        })
-        .catch(() => null);
-
-      if (cached) {
-        event.waitUntil(networkRefresh);
-        return cached;
-      }
-
-      const fresh = await networkRefresh;
-      if (fresh) return fresh;
-
-      if (event.request.mode === 'navigate') {
-        return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
-      }
-      return Response.error();
+      return cached || Response.error();
     })()
   );
 });

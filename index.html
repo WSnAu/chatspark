@@ -9,7 +9,7 @@
   <meta name="format-detection" content="telephone=no">
   <meta name="theme-color" content="#F5F2EB" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141311" media="(prefers-color-scheme: dark)">
-  <title>语桥 · 私人聊天手账</title>
+  <title>语桥</title>
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -21,7 +21,7 @@
     <div class="masthead-inner">
       <div class="masthead-brand">
         <span class="brand-mark">语桥</span>
-        <span class="brand-issue" id="masthead-date">今日手账</span>
+        <span class="brand-issue" id="masthead-date">今日</span>
       </div>
       <div class="masthead-actions">
         <button type="button" class="partner-switcher" id="btn-nav-partner" aria-label="切换对象">
@@ -31,7 +31,7 @@
             <path d="M4.5 6.5L8 10l3.5-3.5"/>
           </svg>
         </button>
-        <button type="button" class="icon-btn" id="btn-open-settings" aria-label="本机连接与设置">
+        <button type="button" class="icon-btn" id="btn-open-settings" aria-label="设置">
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.08a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.08a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
@@ -46,9 +46,9 @@
     <!-- iPhone 添加主屏幕引导 -->
     <aside class="install-strip hidden" id="ios-install-banner" aria-label="添加到主屏幕提示">
       <div class="install-strip-text">
-        <strong>保存到主屏幕</strong>：点 Safari 底部「分享」，选「添加到主屏幕」，即可全屏作为日常工具打开。
+        点 Safari 底部「分享」→「添加到主屏幕」，即可全屏使用。
       </div>
-      <button type="button" class="icon-btn" id="btn-dismiss-install" aria-label="关闭提示">
+      <button type="button" class="icon-btn" id="btn-dismiss-install" aria-label="关闭">
         <svg class="line-icon sm" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M5 5l10 10M15 5L5 15"/>
         </svg>
@@ -59,41 +59,39 @@
     <section class="view-pane active" id="view-daily">
       <div class="editorial-header">
         <div class="editorial-kicker-row">
-          <span class="editorial-kicker" id="daily-kicker">今日手账</span>
+          <h1 class="editorial-title">今日</h1>
           <button type="button" class="mode-inline-pill" id="btn-daily-mode-pill">
             <span class="status-dot" id="daily-mode-dot"></span>
-            <span id="daily-mode-text">未配置 API Key</span>
+            <span id="daily-mode-text">示例</span>
           </button>
         </div>
-        <h1 class="editorial-title">今日开口</h1>
         <div class="editorial-subrow">
           <button type="button" class="weather-inline-btn" id="btn-daily-weather-jump">
-            <strong id="daily-city-label">赣州</strong>
-            <span class="tabular-nums" id="daily-weather-brief">--°C · 点击拉取气象与同城热点</span>
+            <span id="daily-weather-brief" class="tabular-nums">赣州 · 点击同步天气与市榜</span>
           </button>
           <div class="partner-brief-line">
             <span class="stage-tag" id="daily-partner-stage">熟悉好感</span>
-            <span id="daily-partner-meta">2 条待回访</span>
+            <span id="daily-partner-meta">2 待回访</span>
           </div>
         </div>
         <div class="taboo-line hidden" id="daily-taboo-strip"></div>
       </div>
 
-      <!-- 折叠口吻与范围设置 -->
+      <!-- 极简倾向条 -->
       <div class="composer-bar">
         <button type="button" class="composer-trigger" id="btn-toggle-prefs" aria-expanded="false" aria-controls="daily-prefs-body">
-          <div>
-            <div class="composer-trigger-title">聊天倾向与当下语境</div>
-            <div class="composer-trigger-meta" id="daily-prefs-summary">智能混合 · 温和真诚</div>
+          <span class="composer-trigger-title">倾向</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="composer-trigger-meta" id="daily-prefs-summary">智能混合 · 温和真诚</span>
+            <svg class="line-icon sm" id="prefs-chevron" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M5.5 7.75L10 12.25L14.5 7.75"/>
+            </svg>
           </div>
-          <svg class="line-icon sm" id="prefs-chevron" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M5.5 7.75L10 12.25L14.5 7.75"/>
-          </svg>
         </button>
 
         <div class="composer-body hidden" id="daily-prefs-body">
           <div>
-            <span class="field-label">话题范围</span>
+            <span class="field-label">范围</span>
             <div class="text-tab-row" id="scope-tabs">
               <button type="button" class="text-tab-btn active" data-scope="mixed">智能混合</button>
               <button type="button" class="text-tab-btn" data-scope="local">贴近本地</button>
@@ -102,7 +100,7 @@
           </div>
 
           <div>
-            <span class="field-label">说话语感</span>
+            <span class="field-label">语感</span>
             <div class="text-tab-row" id="tone-tabs">
               <button type="button" class="text-tab-btn active" data-tone="warm">温和真诚</button>
               <button type="button" class="text-tab-btn" data-tone="humorous">轻松幽默</button>
@@ -112,7 +110,7 @@
           </div>
 
           <div>
-            <span class="field-label">此刻情境（可多选）</span>
+            <span class="field-label">情境</span>
             <div class="chip-flow" id="mood-chips">
               <button type="button" class="ink-chip" data-mood="刚下班放松">刚下班</button>
               <button type="button" class="ink-chip" data-mood="周末临近">快周末了</button>
@@ -123,18 +121,19 @@
           </div>
 
           <div>
-            <label class="field-label" for="daily-custom-context">补充一句眼前背景（选填）</label>
-            <input type="text" id="daily-custom-context" class="paper-input" placeholder="例如：她昨晚加班到挺晚，或刚刚路过江边吹风">
+            <label class="field-label" for="daily-custom-context">眼前背景</label>
+            <textarea id="daily-custom-context" rows="1" class="paper-textarea auto-grow" placeholder="例如：她昨晚加班到挺晚"></textarea>
           </div>
         </div>
       </div>
 
       <button type="button" class="primary-btn" id="btn-generate-daily">
-        <span>写 5 个今日开场</span>
+        <span class="status-dot hidden" id="daily-stale-dot" style="background:#FCFBF7;"></span>
+        <span>写 5 个开场</span>
       </button>
 
       <div class="section-bar">
-        <h2 class="section-bar-title">备选信笺</h2>
+        <h2 class="section-bar-title">信笺</h2>
         <span class="section-bar-meta" id="daily-results-time"></span>
       </div>
       <div id="daily-topics-list"></div>
@@ -144,23 +143,22 @@
     <section class="view-pane" id="view-tree">
       <div class="editorial-header">
         <div class="editorial-kicker-row">
-          <span class="editorial-kicker" id="tree-partner-kicker">对象：林小满</span>
+          <h1 class="editorial-title">接话</h1>
+          <span class="section-bar-meta" id="tree-partner-badge">林小满</span>
         </div>
-        <h1 class="editorial-title">接话推演</h1>
       </div>
 
       <div class="paper-card">
-        <label class="field-label" for="tree-topic-input">输入一句你想聊的话题，或她刚发来的消息</label>
-        <textarea id="tree-topic-input" class="paper-textarea" rows="2" placeholder="例如：她发朋友圈说去了江边看日落，或者想从抖音本地美食聊到周末出来走走"></textarea>
+        <textarea id="tree-topic-input" rows="2" class="paper-textarea auto-grow" placeholder="输入想聊的话题，或贴入她刚发来的消息"></textarea>
         <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-          <button type="button" class="primary-btn compact" id="btn-generate-tree">推演接话手稿</button>
+          <button type="button" class="primary-btn compact" id="btn-generate-tree">推演接话</button>
         </div>
       </div>
 
       <div id="tree-stage"></div>
 
       <div class="section-bar">
-        <h2 class="section-bar-title">过往手稿</h2>
+        <h2 class="section-bar-title">记录</h2>
         <span class="section-bar-meta" id="tree-history-count"></span>
       </div>
       <div class="history-list" id="tree-history-list"></div>
@@ -170,10 +168,9 @@
     <section class="view-pane" id="view-profiles">
       <div class="editorial-header">
         <div class="editorial-kicker-row">
-          <span class="editorial-kicker">私人备忘与记忆小事</span>
-          <button type="button" class="outline-btn" id="btn-new-profile">+ 记新对象</button>
+          <h1 class="editorial-title">她</h1>
+          <button type="button" class="outline-btn" id="btn-new-profile">+ 新对象</button>
         </div>
-        <h1 class="editorial-title">她的档案</h1>
       </div>
       <div id="profile-list-container"></div>
     </section>
@@ -182,61 +179,71 @@
     <section class="view-pane" id="view-local">
       <div class="editorial-header">
         <div class="editorial-kicker-row">
-          <span class="editorial-kicker">气候 · 抖音本地热点 · 真实去处</span>
-        </div>
-        <h1 class="editorial-title" id="local-city-heading">赣州 · 章贡区</h1>
-        <div class="editorial-subrow">
-          <span id="local-weather-headline">点击定位或刷新获取最新气象</span>
-          <div class="inline-row">
-            <button type="button" class="outline-btn" id="btn-gps-locate">定位</button>
-            <button type="button" class="outline-btn" id="btn-open-city-picker">选城市</button>
-            <button type="button" class="outline-btn" id="btn-refresh-intel">
-              <svg class="line-icon sm" id="icon-refresh-intel" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 12a9 9 0 11-2.64-6.36"/>
-                <path d="M21 3v6h-6"/>
-              </svg>
-              <span>刷新</span>
-            </button>
-          </div>
+          <h1 class="editorial-title">同城</h1>
+          <button type="button" class="outline-btn" id="btn-refresh-intel">
+            <svg class="line-icon sm" id="icon-refresh-intel" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 11-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>刷新</span>
+          </button>
         </div>
       </div>
 
-      <!-- 气象细条 -->
-      <div class="paper-card" id="local-weather-card"></div>
+      <!-- 双城所在地与气象对照 -->
+      <div class="paper-card" id="dual-city-card">
+        <div class="dual-city-grid">
+          <div class="city-slot-row">
+            <div class="city-slot-info">
+              <div class="city-slot-label">我的位置</div>
+              <div class="city-slot-name" id="local-my-city">赣州 · 章贡区</div>
+              <div class="city-slot-weather tabular-nums" id="local-my-weather">点刷新获取气象</div>
+            </div>
+            <div class="inline-row">
+              <button type="button" class="outline-btn" id="btn-gps-locate">定位</button>
+              <button type="button" class="outline-btn" id="btn-pick-my-city">切换</button>
+            </div>
+          </div>
 
-      <!-- 抖音本地热点清单 -->
+          <div class="city-slot-row">
+            <div class="city-slot-info">
+              <div class="city-slot-label" id="local-partner-label">林小满所在市</div>
+              <div class="city-slot-name" id="local-partner-city">赣州 · 章贡区</div>
+              <div class="city-slot-weather tabular-nums" id="local-partner-weather">与我同城</div>
+            </div>
+            <button type="button" class="outline-btn" id="btn-pick-partner-city">切换</button>
+          </div>
+        </div>
+        <div class="contrast-banner hidden" id="local-weather-contrast"></div>
+      </div>
+
+      <!-- 严格对应对象所在市的「XX市榜」 -->
       <div class="paper-card">
         <div class="douyin-toolbar">
-          <div>
-            <h2 class="section-bar-title" style="font-size:17px;">抖音本地热点</h2>
-            <div class="section-bar-meta" id="douyin-meta-line">每日定时同步 · 可选用融入开场</div>
-          </div>
-          <div class="text-tab-row" id="douyin-scope-tabs">
-            <button type="button" class="text-tab-btn active" data-hot-tab="local">本城</button>
-            <button type="button" class="text-tab-btn" data-hot-tab="national">全站</button>
-          </div>
+          <h2 class="section-bar-title" id="city-board-heading" style="font-size:18px;">赣州市榜</h2>
+          <span class="section-bar-meta" id="douyin-meta-line"></span>
         </div>
 
         <div id="douyin-hot-list"></div>
 
         <div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--hairline-strong);">
           <div class="inline-row" style="margin-bottom:8px;">
-            <input type="text" id="custom-hotspot-input" class="paper-input" placeholder="粘贴刚刷到的抖音同城视频文案或关键词">
+            <textarea id="custom-hotspot-input" rows="1" class="paper-textarea auto-grow" placeholder="贴入刚刷到的抖音市榜热词"></textarea>
             <button type="button" class="outline-btn" id="btn-add-custom-hotspot">记入</button>
           </div>
-          <div class="chip-flow" id="custom-hotspot-chips" style="margin-bottom:8px;"></div>
-          <a id="link-open-douyin-city" class="ghost-btn accent" href="https://www.douyin.com/search/%E8%B5%A3%E5%B7%9E%E6%9C%AC%E5%9C%B0%E7%83%AD%E7%82%B9" target="_blank" rel="noopener noreferrer">
-            打开抖音看实时「<span id="douyin-search-city-name">赣州</span>本地热点」 →
+          <div class="chip-flow" id="custom-hotspot-chips" style="margin-bottom:6px;"></div>
+          <a id="link-open-douyin-city" class="ghost-btn accent" href="https://www.douyin.com/search/%E8%B5%A3%E5%B7%9E%E5%B8%82%E6%A6%9C" target="_blank" rel="noopener noreferrer">
+            去抖音搜「<span id="douyin-search-city-name">赣州</span>市榜」 →
           </a>
         </div>
       </div>
 
-      <!-- 周边真实地点与私藏口袋 -->
+      <!-- 附近去处与私藏清单 -->
       <div class="paper-card">
-        <h2 class="section-bar-title" style="font-size:17px;margin-bottom:8px;">附近去处与私藏清单</h2>
+        <h2 class="section-bar-title" id="local-places-heading" style="font-size:17px;margin-bottom:8px;">周边与私藏</h2>
         <div id="local-places-body" style="margin-bottom:12px;"></div>
         <div class="inline-row" style="margin-bottom:8px;">
-          <input type="text" id="custom-spot-input" class="paper-input" placeholder="记一个你熟悉的真实小馆或散步去处">
+          <textarea id="custom-spot-input" rows="1" class="paper-textarea auto-grow" placeholder="记一个真实小馆或去处"></textarea>
           <button type="button" class="outline-btn" id="btn-add-custom-spot">添加</button>
         </div>
         <div class="chip-flow" id="custom-spots-list"></div>
@@ -280,7 +287,7 @@
     </div>
   </nav>
 
-  <!-- 通用底部抽屉弹窗（设置 / 切换对象 / 城市 / 编辑档案 / 延伸推演） -->
+  <!-- 通用抽屉弹窗 -->
   <div class="modal-backdrop hidden" id="sheet-backdrop" aria-hidden="true">
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
       <div class="modal-sheet-header">

@@ -1,4 +1,4 @@
-// 语桥 ChatSpark — 同城风向雷达（免第三方代理：GPS 定位、天气、周边真实店铺、抖音本地热点）
+// 语桥 ChatSpark — 双城气象感知 & 对象所在市热榜（纯浏览器直连，无第三方代理）
 
 export const CHINA_PRESET_CITIES = [
   { name: '赣州', province: '江西', district: '章贡区', lat: 25.8318, lon: 114.9336 },
@@ -28,15 +28,15 @@ export const CHINA_PRESET_CITIES = [
 ];
 
 const WMO_TEXT = {
-  0: '晴朗',
-  1: '大部晴朗',
-  2: '局部多云',
-  3: '阴天',
-  45: '有雾',
+  0: '晴',
+  1: '晴朗',
+  2: '多云',
+  3: '阴',
+  45: '雾',
   48: '冻雾',
-  51: '毛毛雨',
+  51: '小雨',
   53: '小雨',
-  55: '中细雨',
+  55: '细雨',
   61: '小雨',
   63: '中雨',
   65: '大雨',
@@ -44,13 +44,26 @@ const WMO_TEXT = {
   73: '中雪',
   75: '大雪',
   80: '阵雨',
-  81: '中阵雨',
+  81: '阵雨',
   82: '强阵雨',
   95: '雷阵雨',
 };
 
 export function describeWmoCode(code) {
-  return WMO_TEXT[code] || '多云微风';
+  return WMO_TEXT[code] || '多云';
+}
+
+export function normalizeCityName(name) {
+  return String(name || '')
+    .trim()
+    .replace(/(市|地区|盟)$/, '');
+}
+
+export function resolveCityCoords(cityName) {
+  const clean = normalizeCityName(cityName);
+  const preset = CHINA_PRESET_CITIES.find((c) => c.name === clean);
+  if (preset) return { lat: preset.lat, lon: preset.lon, province: preset.province };
+  return null;
 }
 
 function findNearestPresetCity(lat, lon) {
@@ -70,7 +83,7 @@ function findNearestPresetCity(lat, lon) {
 }
 
 export async function geocodeCity(query) {
-  const clean = (query || '').trim();
+  const clean = normalizeCityName(query);
   if (!clean) return [];
 
   const localMatches = CHINA_PRESET_CITIES.filter(
@@ -81,7 +94,7 @@ export async function geocodeCity(query) {
     district: c.district,
     lat: c.lat,
     lon: c.lon,
-    label: `${c.province} · ${c.name} · ${c.district}`,
+    label: `${c.province} · ${c.name}`,
   }));
 
   try {
@@ -90,12 +103,12 @@ export async function geocodeCity(query) {
     if (!res.ok) return localMatches;
     const data = await res.json();
     const remote = (data.results || []).map((item) => ({
-      name: String(item.name || '').replace(/市$/, ''),
+      name: normalizeCityName(item.name),
       province: String(item.admin1 || '').replace(/省$/, ''),
       district: item.admin2 || '',
       lat: item.latitude,
       lon: item.longitude,
-      label: [item.name, item.admin1, item.country].filter(Boolean).join(' · '),
+      label: [normalizeCityName(item.name), item.admin1, item.country].filter(Boolean).join(' · '),
     }));
 
     const seen = new Set(localMatches.map((x) => `${x.name}_${Math.round(x.lat)}`));
@@ -119,7 +132,7 @@ async function resolveCoordsToCity(lat, lon) {
     const res = await fetch(bdcUrl, { signal: AbortSignal.timeout(6000) });
     if (res.ok) {
       const data = await res.json();
-      const city = String(data.city || data.principalSubdivision || '').replace(/市$/, '').trim();
+      const city = normalizeCityName(data.city || data.principalSubdivision || '');
       const province = String(data.principalSubdivision || '').replace(/省$/, '').trim();
       const district = String(data.locality || '').trim();
       if (city) {
@@ -127,7 +140,7 @@ async function resolveCoordsToCity(lat, lon) {
       }
     }
   } catch {
-    // Fall through to nearest preset city
+    // Fall through
   }
 
   const nearest = findNearestPresetCity(lat, lon);
@@ -166,9 +179,9 @@ export async function locateCurrentDevice() {
     return resolveCoordsToCity(gpsResult.lat, gpsResult.lon);
   }
   if (gpsResult.reason === 'denied') {
-    throw new Error('未开启定位权限，请在手机设置中允许定位或手动切换城市');
+    throw new Error('未开启定位权限，请在手机设置中允许或手动选城市');
   }
-  throw new Error('暂未获取到 GPS 坐标，请手动选择所在城市');
+  throw new Error('暂未获取到 GPS 坐标，请手动选城市');
 }
 
 export async function fetchLocalWeatherDelta(lat, lon) {
@@ -213,17 +226,17 @@ export async function fetchLocalWeatherDelta(lat, lon) {
 
   const deltaSignals = [];
   if (diffMax <= -4) {
-    deltaSignals.push(`明天降温 ${Math.abs(diffMax)}°C（最高 ${tomorrowMax}°C），适合提醒添衣`);
+    deltaSignals.push(`明天降温 ${Math.abs(diffMax)}°C（最高 ${tomorrowMax}°C）`);
   } else if (diffMax >= 4) {
-    deltaSignals.push(`明天回暖 +${diffMax}°C（最高 ${tomorrowMax}°C），适合聊出门走走`);
+    deltaSignals.push(`明天回暖 +${diffMax}°C（最高 ${tomorrowMax}°C）`);
   }
   if (tomorrowRain >= 50) {
-    deltaSignals.push(`明天降水概率 ${tomorrowRain}%（${describeWmoCode(codes[1])}），可顺手提醒带伞`);
+    deltaSignals.push(`明天降水概率 ${tomorrowRain}%（${describeWmoCode(codes[1])}）`);
   } else if ((codes[1] === 0 || codes[1] === 1) && tomorrowMax >= 16 && tomorrowMax <= 28) {
-    deltaSignals.push(`明天${describeWmoCode(codes[1])} ${tomorrowMin}~${tomorrowMax}°C，体感舒适宜散步`);
+    deltaSignals.push(`明天${describeWmoCode(codes[1])} ${tomorrowMin}~${tomorrowMax}°C`);
   }
   if (deltaSignals.length === 0) {
-    deltaSignals.push(`今明气温平稳（${tomorrowMin}~${tomorrowMax}°C，${describeWmoCode(codes[1])}）`);
+    deltaSignals.push(`明天 ${tomorrowMin}~${tomorrowMax}°C ${describeWmoCode(codes[1])}`);
   }
 
   const forecastDays = dates.map((d, i) => ({
@@ -244,6 +257,21 @@ export async function fetchLocalWeatherDelta(lat, lon) {
   };
 }
 
+export function buildWeatherContrast(myCity, myWeather, partnerCity, partnerWeather) {
+  const c1 = normalizeCityName(myCity || '赣州');
+  const c2 = normalizeCityName(partnerCity || c1);
+  if (!c1 || !c2 || c1 === c2) return '';
+  if (!myWeather || !partnerWeather) return `${c1} ↔ ${c2}（异地）`;
+  const diff = partnerWeather.currentTemp - myWeather.currentTemp;
+  const diffText =
+    Math.abs(diff) >= 4
+      ? diff < 0
+        ? `她那边低 ${Math.abs(diff)}°C`
+        : `她那边高 ${diff}°C`
+      : '两地温差不大';
+  return `你在${c1} ${myWeather.currentTemp}°C ${myWeather.currentDesc}，她在${c2} ${partnerWeather.currentTemp}°C ${partnerWeather.currentDesc}（${diffText}）`;
+}
+
 export async function fetchLocalPOIs(lat, lon) {
   try {
     const query = `[out:json][timeout:8];(node["amenity"~"restaurant|cafe|tea|bar|ice_cream"]["name"](around:3500,${lat},${lon});node["tourism"~"museum|gallery|attraction"]["name"](around:4500,${lat},${lon});node["leisure"="park"]["name"](around:4000,${lat},${lon}););out body 24;`;
@@ -253,7 +281,7 @@ export async function fetchLocalPOIs(lat, lon) {
       body: `data=${encodeURIComponent(query)}`,
       signal: AbortSignal.timeout(9000),
     });
-    if (!res.ok) return { places: [], source: '周边地点暂无更新' };
+    if (!res.ok) return { places: [], source: '周边地点暂未更新' };
     const data = await res.json();
     const seen = new Set();
     const places = [];
@@ -270,10 +298,10 @@ export async function fetchLocalPOIs(lat, lon) {
         ice_cream: '甜品',
         museum: '博物馆',
         gallery: '展馆',
-        attraction: '景区街区',
-        park: '公园散步',
+        attraction: '街区',
+        park: '公园',
       };
-      const kind = kindMap[tags.amenity || tags.tourism || tags.leisure] || '好去处';
+      const kind = kindMap[tags.amenity || tags.tourism || tags.leisure] || '去处';
       places.push({
         name,
         category: kind,
@@ -281,7 +309,7 @@ export async function fetchLocalPOIs(lat, lon) {
       });
       if (places.length >= 10) break;
     }
-    return { places, source: 'OpenStreetMap 实景地点' };
+    return { places, source: 'OpenStreetMap 周边' };
   } catch {
     return { places: [], source: '周边地点暂离线' };
   }
@@ -294,7 +322,6 @@ export function buildDouyinSearchUrl(query) {
 export function cleanPastedDouyinText(raw) {
   let text = String(raw || '').trim();
   if (!text) return '';
-  // Remove URLs and Douyin share noise like "复制打开抖音..." or "v.douyin.com/..."
   text = text
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/\d+\.\d+\s+[A-Za-z]{2,}\s+\d{2}\/\d{2}\s+[A-Za-z@:/]+/g, ' ')
@@ -307,10 +334,8 @@ export function cleanPastedDouyinText(raw) {
   return text;
 }
 
-export async function fetchDouyinLocalHotspots(city = '赣州', province = '江西') {
-  const cleanCity = String(city || '赣州').replace(/市$/, '').trim();
-  const cleanProvince = String(province || '').replace(/省$/, '').trim();
-
+export async function fetchCityBillboard(cityName = '赣州') {
+  const cleanCity = normalizeCityName(cityName || '赣州');
   try {
     const res = await fetch(`./data/douyin-hot.json?t=${Date.now()}`, {
       cache: 'no-store',
@@ -318,63 +343,70 @@ export async function fetchDouyinLocalHotspots(city = '赣州', province = '江�
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
-
     const citiesMap = payload.cities || {};
-    const directBucket = Array.isArray(citiesMap[cleanCity]) ? citiesMap[cleanCity] : [];
-    const national = Array.isArray(payload.national) ? payload.national : [];
-
-    // Also match any national item mentioning the city or province
-    const matchedFromNational = national
-      .filter((item) => {
-        const t = item.title || '';
-        return t.includes(cleanCity) || (cleanProvince && t.includes(cleanProvince));
-      })
-      .map((item) => ({ ...item, tag: '同城' }));
-
-    const localSeen = new Set();
-    const localItems = [];
-    for (const item of [...directBucket, ...matchedFromNational]) {
-      if (item.title && !localSeen.has(item.title)) {
-        localSeen.add(item.title);
-        localItems.push(item);
-      }
+    const exact = Array.isArray(citiesMap[cleanCity]) ? citiesMap[cleanCity] : null;
+    if (exact) {
+      return {
+        city: cleanCity,
+        updatedAt: payload.updatedAt || '',
+        source: payload.source || `${cleanCity}市榜`,
+        items: exact,
+      };
     }
 
+    // Fuzzy key fallback (e.g., 赣州市 -> 赣州)
+    const matchedKey = Object.keys(citiesMap).find((k) => normalizeCityName(k) === cleanCity);
     return {
+      city: cleanCity,
       updatedAt: payload.updatedAt || '',
-      source: payload.source || '抖音热榜',
-      localItems,
-      nationalItems: national,
+      source: payload.source || `${cleanCity}市榜`,
+      items: matchedKey && Array.isArray(citiesMap[matchedKey]) ? citiesMap[matchedKey] : [],
     };
   } catch {
     return {
+      city: cleanCity,
       updatedAt: '',
-      source: '离线缓存',
-      localItems: [],
-      nationalItems: [],
+      source: '',
+      items: [],
     };
   }
 }
 
-export async function refreshFullLocalIntel(cityObj) {
-  const { city, province, lat, lon } = cityObj;
-  const [weatherRes, poiRes, douyinRes] = await Promise.allSettled([
-    fetchLocalWeatherDelta(lat, lon),
-    fetchLocalPOIs(lat, lon),
-    fetchDouyinLocalHotspots(city, province),
+export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
+  const myCity = normalizeCityName(myLoc.city || '赣州');
+  const partnerCity = normalizeCityName(partnerLoc.city || myCity);
+  const sameCity = myCity === partnerCity;
+
+  const myWeatherPromise = fetchLocalWeatherDelta(myLoc.lat, myLoc.lon);
+  const partnerWeatherPromise = sameCity ? myWeatherPromise : fetchLocalWeatherDelta(partnerLoc.lat, partnerLoc.lon);
+  const boardPromise = fetchCityBillboard(partnerCity);
+  const poiPromise = fetchLocalPOIs(partnerLoc.lat, partnerLoc.lon);
+
+  const [myWRes, partnerWRes, boardRes, poiRes] = await Promise.allSettled([
+    myWeatherPromise,
+    partnerWeatherPromise,
+    boardPromise,
+    poiPromise,
   ]);
 
-  const douyin = douyinRes.status === 'fulfilled' ? douyinRes.value : null;
+  const myWeather = myWRes.status === 'fulfilled' ? myWRes.value : null;
+  const partnerWeather = sameCity
+    ? myWeather
+    : partnerWRes.status === 'fulfilled'
+      ? partnerWRes.value
+      : null;
+  const board = boardRes.status === 'fulfilled' ? boardRes.value : { city: partnerCity, updatedAt: '', source: '', items: [] };
 
   return {
-    cityKey: `${city}_${lat}_${lon}`,
-    updatedAt: new Date().toISOString(),
-    weather: weatherRes.status === 'fulfilled' ? weatherRes.value : null,
-    places: poiRes.status === 'fulfilled' ? poiRes.value.places : [],
-    placesSource: poiRes.status === 'fulfilled' ? poiRes.value.source : '',
-    douyinUpdatedAt: douyin?.updatedAt || '',
-    douyinSource: douyin?.source || '',
-    douyinLocal: douyin?.localItems || [],
-    douyinNational: douyin?.nationalItems || [],
+    myWeather,
+    myWeatherCityKey: `${myCity}_${myLoc.lat}_${myLoc.lon}`,
+    partnerWeather,
+    partnerWeatherCityKey: `${partnerCity}_${partnerLoc.lat}_${partnerLoc.lon}`,
+    partnerPlaces: poiRes.status === 'fulfilled' ? poiRes.value.places : [],
+    partnerPlacesSource: poiRes.status === 'fulfilled' ? poiRes.value.source : '',
+    cityBoardUpdatedAt: board.updatedAt || '',
+    cityBoardSource: board.source || '',
+    cityBoardCity: partnerCity,
+    cityBoardItems: board.items || [],
   };
 }

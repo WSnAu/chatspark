@@ -1,4 +1,4 @@
-# 语桥 ChatSpark — 自动化冒烟验证脚本（纯 GitHub Pages、去 AI 味 UI、抖音热点清洗单测）
+# 语桥 ChatSpark — 自动化冒烟验证脚本（市级热榜、双城位置、资料变更追踪、去 AI 味 UI）
 import json
 import os
 import re
@@ -86,13 +86,17 @@ def assert_editorial_ui_and_pwa_audit():
         "manifest.webmanifest",
         "./css/editorial.css",
         "./js/app.js",
+        "btn-pick-my-city",
+        "btn-pick-partner-city",
+        "city-board-heading",
     ):
         assert token in html, f"index.html missing token: {token}"
 
-    # No root-absolute paths that would break on github.io/<repo>/
     assert 'href="/' not in html and 'src="/' not in html, "index.html contains root-absolute asset paths"
+    # Confirm old AI-style explanatory labels and national hotlist tabs were removed
+    for removed in ("data-hot-tab", "私人备忘与记忆小事", "气候 · 抖音本地热点 · 真实去处", "每日定时同步 · 可选用融入开场"):
+        assert removed not in html, f"index.html still contains removed AI-style clutter: {removed}"
 
-    # Zero decorative emojis in UI markup
     emoji_re = re.compile(r"[\U0001F300-\U0001FAFF]")
     assert not emoji_re.search(html), "index.html still contains decorative emoji"
 
@@ -104,13 +108,15 @@ def assert_editorial_ui_and_pwa_audit():
         "prefers-color-scheme: dark",
         "prefers-reduced-motion: reduce",
         "min-height: 44px",
+        "overflow-x: auto",
+        "touch-action: pan-x pan-y",
+        ".paper-textarea.auto-grow",
         "--font-serif:",
         "#F5F2EB",
         "#B84A39",
     ):
-        assert token in css, f"editorial.css missing design token: {token}"
+        assert token in css, f"editorial.css missing design/scroll token: {token}"
 
-    # Verify zero leftover proxy/amap references in frontend JS
     for rel in ("js/storage.js", "js/local-intel.js", "js/prompts.js", "js/llm.js", "js/app.js"):
         with open(os.path.join(ROOT_DIR, rel), "r", encoding="utf-8") as fh:
             content = fh.read()
@@ -118,7 +124,12 @@ def assert_editorial_ui_and_pwa_audit():
         assert "restapi.amap.com" not in content, f"{rel} still references restapi.amap.com"
         assert not emoji_re.search(content), f"{rel} still contains decorative emoji"
 
-    print("[PASS] Editorial UI audit, GitHub Pages relative paths, and zero-proxy JS checks")
+    with open(os.path.join(ROOT_DIR, "js/storage.js"), "r", encoding="utf-8") as fh:
+        storage_js = fh.read()
+    for sym in ("diffMyProfile", "diffPartnerProfile", "recordChangeLog"):
+        assert f"export function {sym}" in storage_js, f"js/storage.js missing export {sym}"
+
+    print("[PASS] Editorial UI audit, input scroll/auto-grow CSS, dual-city & changelog checks")
 
 
 def assert_es_modules_and_syntax():
@@ -144,26 +155,29 @@ def assert_es_modules_and_syntax():
 def assert_douyin_hotspot_pipeline():
     with open(os.path.join(ROOT_DIR, "data/douyin-hot.json"), "r", encoding="utf-8") as fh:
         snapshot = json.load(fh)
-    assert snapshot.get("focusCity") == "赣州"
-    assert isinstance(snapshot.get("national"), list) and len(snapshot["national"]) >= 3
+    assert "national" not in snapshot, "data/douyin-hot.json should not contain national search leaderboard"
     assert isinstance(snapshot.get("cities", {}).get("赣州"), list) and len(snapshot["cities"]["赣州"]) >= 1
 
-    # Unit test normalization, unsafe filtering & Ganzhou local classification
-    sample_raw = [
-        {"word": "赣州章贡区夜市美食打卡", "hot_value": 520000, "label": 3},
-        {"word": "某地发生严重车祸多人遇难", "hot_value": 999999, "label": 4},
-        {"word": "赣州章贡区夜市美食打卡", "hot_value": 520000, "label": 3},  # duplicate
-        {"word": "周末去公园散步晒太阳", "hot_value": 180000, "label": 1},
-    ]
-    cleaned = fetch_douyin_hot.normalize_douyin_items(sample_raw)
-    titles = [x["title"] for x in cleaned]
-    assert len(titles) == 2, f"Expected 2 cleaned items, got {titles}"
-    assert all("遇难" not in t for t in titles)
+    cleaned_title = fetch_douyin_hot.clean_city_headline("#超话# 赣州江南宋城夜游 @某用户 - 凤凰网江西")
+    assert "#" not in cleaned_title and "@" not in cleaned_title and "凤凰网" not in cleaned_title
+    assert "赣州江南宋城夜游" in cleaned_title
 
-    classified = fetch_douyin_hot.classify_hotspots_by_city(cleaned, focus_city="赣州")
-    assert len(classified["cities"]["赣州"]) == 1
-    assert classified["cities"]["赣州"][0]["tag"] == "同城"
-    print("[PASS] Douyin hotspot JSON schema, safety filter & Ganzhou city classifier")
+    sample_raw = [
+        {"title": "赣州章贡区夜市美食打卡 - 某媒体"},
+        {"title": "某地发生严重车祸多人遇难"},
+        {"title": "赣州章贡区夜市美食打卡 - 某媒体"},
+        {"title": "市委书记主持召开工作会议"},
+    ]
+    cleaned = fetch_douyin_hot.normalize_city_items(sample_raw, "赣州")
+    assert len(cleaned) == 1, f"Expected 1 cleaned city item, got {cleaned}"
+    assert cleaned[0]["tag"] == "市榜"
+
+    dy_matched = fetch_douyin_hot.filter_douyin_for_city(
+        [{"word": "冷都女妆容"}, {"word": "赣南脐橙采摘季来了"}],
+        "赣州",
+    )
+    assert len(dy_matched) == 1 and "赣南脐橙" in dy_matched[0]["title"]
+    print("[PASS] City-level billboard schema, headline cleaner & safety filter")
 
 
 def main():

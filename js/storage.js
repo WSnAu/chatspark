@@ -1,4 +1,4 @@
-// 语桥 ChatSpark — 本机存储层（支持 v2 -> v3 无损迁移）
+// 语桥 ChatSpark — 本机存储层（支持 v2 -> v3 无损迁移 & 资料变更追踪）
 const STORAGE_KEY = 'chatspark_state_v3';
 const LEGACY_STORAGE_KEY = 'chatspark_state_v2';
 
@@ -23,10 +23,92 @@ export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export function formatShortTime(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+export function recordChangeLog(targetObj, entries) {
+  if (!targetObj || !Array.isArray(entries) || entries.length === 0) return false;
+  const nowStr = formatShortTime(new Date());
+  const list = Array.isArray(targetObj.changeLog) ? targetObj.changeLog : [];
+  const stamped = entries
+    .map((text) => String(text || '').trim())
+    .filter(Boolean)
+    .map((text) => ({ time: nowStr, text }));
+  if (stamped.length === 0) return false;
+  targetObj.changeLog = [...stamped, ...list].slice(0, 18);
+  targetObj.updatedAt = new Date().toISOString();
+  return true;
+}
+
+function diffListField(label, oldArr, newArr) {
+  const a = Array.isArray(oldArr) ? oldArr : [];
+  const b = Array.isArray(newArr) ? newArr : [];
+  const added = b.filter((x) => !a.includes(x));
+  const removed = a.filter((x) => !b.includes(x));
+  const changes = [];
+  if (added.length > 0) changes.push(`新增${label}：${added.join('、')}`);
+  if (removed.length > 0) changes.push(`移除${label}：${removed.join('、')}`);
+  return changes;
+}
+
+export function diffMyProfile(before, after) {
+  const changes = [];
+  if ((before.city || '') !== (after.city || '')) {
+    changes.push(`我的所在地由「${before.city || '未填'}」改为「${after.city || '未填'}」`);
+  }
+  if ((before.district || '') !== (after.district || '')) {
+    changes.push(`我的区县调整为「${after.district || '未填'}」`);
+  }
+  if ((before.occupation || '') !== (after.occupation || '')) {
+    changes.push(`我的日常状态更新为「${after.occupation || '未填'}」`);
+  }
+  if ((before.vibe || '') !== (after.vibe || '')) {
+    changes.push(`沟通气质调整为「${after.vibe || '未填'}」`);
+  }
+  changes.push(...diffListField('我的兴趣', before.hobbies, after.hobbies));
+  changes.push(...diffListField('私藏去处', before.savedSpots, after.savedSpots));
+  return changes;
+}
+
+export function diffPartnerProfile(before, after) {
+  const changes = [];
+  if ((before.name || '') !== (after.name || '')) {
+    changes.push(`称呼由「${before.name || '未填'}」改为「${after.name || '未填'}」`);
+  }
+  if ((before.city || '') !== (after.city || '')) {
+    changes.push(`所在市由「${before.city || '未填'}」改为「${after.city || '未填'}」`);
+  }
+  if ((before.district || '') !== (after.district || '')) {
+    changes.push(`常驻区域改为「${after.district || '未填'}」`);
+  }
+  if ((before.stage || '') !== (after.stage || '')) {
+    changes.push(
+      `关系阶段由「${STAGE_LABELS[before.stage] || before.stage}」调整为「${STAGE_LABELS[after.stage] || after.stage}」`
+    );
+  }
+  if ((before.occupation || '') !== (after.occupation || '')) {
+    changes.push(`职业作息更新为「${after.occupation || '未填'}」`);
+  }
+  if ((before.notes || '') !== (after.notes || '')) {
+    changes.push('更新了她的个人备注');
+  }
+  changes.push(...diffListField('口味偏好', before.foodPrefs, after.foodPrefs));
+  changes.push(...diffListField('兴趣标签', before.interests, after.interests));
+  changes.push(...diffListField('忌讳雷区', before.taboos, after.taboos));
+  return changes;
+}
+
 export function createDefaultState() {
   const demoProfileId = 'prof_demo_xiaoman';
   return {
     version: 3,
+    profileVersion: 1,
     myProfile: {
       city: '赣州',
       province: '江西',
@@ -39,13 +121,15 @@ export function createDefaultState() {
       defaultTone: 'warm',
       cityManuallyPicked: false,
       savedSpots: ['郁孤台历史文化街区', '章江边晚风步道'],
+      updatedAt: '',
+      changeLog: [],
     },
     settings: {
       provider: 'deepseek',
       apiBaseUrl: 'https://api.deepseek.com/chat/completions',
       apiKey: '',
       model: 'deepseek-chat',
-      theme: 'system', // system | light | dark
+      theme: 'system',
       dismissedInstallBanner: false,
     },
     activeProfileId: demoProfileId,
@@ -63,6 +147,8 @@ export function createDefaultState() {
         interests: ['摄影看展', '猫狗宠物', '老街散步', '独立音乐'],
         taboos: ['忌聊前任', '不喜欢被催婚说教'],
         notes: '第一次见面聊得比较自然，说话温和但回复节奏不算快，适合用具体的生活小事切入。',
+        updatedAt: '',
+        changeLog: [],
         hooks: [
           {
             id: 'hook_demo_1',
@@ -83,24 +169,26 @@ export function createDefaultState() {
     ],
     dailyTopics: {
       updatedAt: '',
-      scope: 'mixed', // mixed | local | universal
+      generatedAtProfileVersion: 0,
+      scope: 'mixed',
       tone: 'warm',
       items: [],
     },
     topicTrees: [],
     activeTreeId: '',
     localIntelCache: {
-      cityKey: '',
-      updatedAt: '',
-      weather: null,
-      places: [],
-      placesSource: '',
-      douyinUpdatedAt: '',
-      douyinSource: '',
-      douyinLocal: [],
-      douyinNational: [],
+      myWeather: null,
+      myWeatherCityKey: '',
+      partnerWeather: null,
+      partnerWeatherCityKey: '',
+      partnerPlaces: [],
+      partnerPlacesSource: '',
+      cityBoardUpdatedAt: '',
+      cityBoardSource: '',
+      cityBoardCity: '',
+      cityBoardItems: [],
       pinnedHotspots: [],
-      customHotspots: [],
+      customHotspotsByCity: {},
     },
   };
 }
@@ -119,29 +207,57 @@ function deepMergeDefaults(raw) {
     dismissedInstallBanner: Boolean(rawSettings.dismissedInstallBanner),
   };
 
+  const myProfile = {
+    ...def.myProfile,
+    ...(raw.myProfile || {}),
+    changeLog: Array.isArray(raw.myProfile?.changeLog) ? raw.myProfile.changeLog : [],
+  };
+
+  const rawProfiles = Array.isArray(raw.profiles) && raw.profiles.length > 0 ? raw.profiles : def.profiles;
+  const profiles = rawProfiles.map((p) => ({
+    ...def.profiles[0],
+    ...p,
+    city: String(p.city || myProfile.city || '赣州').replace(/市$/, '').trim(),
+    changeLog: Array.isArray(p.changeLog) ? p.changeLog : [],
+    hooks: Array.isArray(p.hooks) ? p.hooks : [],
+  }));
+
   const rawIntel = raw.localIntelCache || {};
-  const migratedPinned = Array.isArray(rawIntel.pinnedHotspots)
-    ? rawIntel.pinnedHotspots
-    : Array.isArray(rawIntel.pinnedNewsTitles)
-      ? rawIntel.pinnedNewsTitles
-      : [];
+  const customByCity =
+    rawIntel.customHotspotsByCity && typeof rawIntel.customHotspotsByCity === 'object'
+      ? { ...rawIntel.customHotspotsByCity }
+      : {};
+  if (Array.isArray(rawIntel.customHotspots) && rawIntel.customHotspots.length > 0) {
+    const fallbackCity = myProfile.city || '赣州';
+    customByCity[fallbackCity] = Array.from(
+      new Set([...(customByCity[fallbackCity] || []), ...rawIntel.customHotspots])
+    );
+  }
 
   return {
     ...def,
     ...raw,
     version: 3,
-    myProfile: { ...def.myProfile, ...(raw.myProfile || {}) },
+    profileVersion: Number(raw.profileVersion) || 1,
+    myProfile,
     settings: mergedSettings,
-    profiles: Array.isArray(raw.profiles) && raw.profiles.length > 0 ? raw.profiles : def.profiles,
+    profiles,
     dailyTopics: { ...def.dailyTopics, ...(raw.dailyTopics || {}) },
     topicTrees: Array.isArray(raw.topicTrees) ? raw.topicTrees : [],
     localIntelCache: {
       ...def.localIntelCache,
       ...rawIntel,
-      pinnedHotspots: migratedPinned,
-      customHotspots: Array.isArray(rawIntel.customHotspots) ? rawIntel.customHotspots : [],
-      douyinLocal: Array.isArray(rawIntel.douyinLocal) ? rawIntel.douyinLocal : [],
-      douyinNational: Array.isArray(rawIntel.douyinNational) ? rawIntel.douyinNational : [],
+      myWeather: rawIntel.myWeather || rawIntel.weather || null,
+      partnerWeather: rawIntel.partnerWeather || null,
+      partnerPlaces: Array.isArray(rawIntel.partnerPlaces)
+        ? rawIntel.partnerPlaces
+        : Array.isArray(rawIntel.places)
+          ? rawIntel.places
+          : [],
+      partnerPlacesSource: rawIntel.partnerPlacesSource || rawIntel.placesSource || '',
+      cityBoardItems: Array.isArray(rawIntel.cityBoardItems) ? rawIntel.cityBoardItems : [],
+      pinnedHotspots: Array.isArray(rawIntel.pinnedHotspots) ? rawIntel.pinnedHotspots : [],
+      customHotspotsByCity: customByCity,
     },
   };
 }
@@ -157,7 +273,6 @@ export function loadState() {
       return state;
     }
 
-    // Seamless migration from v2
     const rawV2 = window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (rawV2) {
       const migrated = deepMergeDefaults(JSON.parse(rawV2));

@@ -1,4 +1,5 @@
-// 语桥 ChatSpark — 自然中文相亲对话思路引擎（融合抖音本地热点与生活切片）
+// 语桥 ChatSpark — 中文相亲对话思路引擎（双城气象对比 + 对象市榜 + 资料变更感知）
+import { buildWeatherContrast, normalizeCityName } from './local-intel.js';
 import { STAGE_LABELS, TONE_LABELS } from './storage.js';
 
 function getTimeContext() {
@@ -20,36 +21,49 @@ function getTimeContext() {
   };
 }
 
-function formatLocalIntelSummary(myProfile, partner, localIntel) {
-  const city = myProfile.city || '赣州';
-  const partnerCity = partner.city || city;
-  const isCrossCity = Boolean(partnerCity && city && partnerCity !== city);
+function formatContextSummary(myProfile, partner, localIntel) {
+  const myCity = normalizeCityName(myProfile.city || '赣州');
+  const partnerCity = normalizeCityName(partner.city || myCity);
+  const isCrossCity = Boolean(myCity && partnerCity && myCity !== partnerCity);
 
-  const weather = localIntel?.weather;
-  const weatherLine = weather
-    ? `${city}当前 ${weather.currentTemp}°C（${weather.currentDesc}）；变化信号：${(weather.deltaSignals || []).join('；')}`
-    : '暂无实时天气数据';
+  const myW = localIntel?.myWeather;
+  const partnerW = isCrossCity ? localIntel?.partnerWeather : myW;
+
+  const myWeatherLine = myW
+    ? `${myCity} ${myW.currentTemp}°C（${myW.currentDesc}，${(myW.deltaSignals || []).join('；')}）`
+    : `${myCity} 暂无实时天气`;
+  const partnerWeatherLine = partnerW
+    ? `${partnerCity} ${partnerW.currentTemp}°C（${partnerW.currentDesc}，${(partnerW.deltaSignals || []).join('；')}）`
+    : `${partnerCity} 暂无实时天气`;
+  const contrastLine = isCrossCity ? buildWeatherContrast(myCity, myW, partnerCity, partnerW) : '同城天气一致';
 
   const verifiedPlaces = [
-    ...(myProfile.savedSpots || []).map((s) => `${s}（用户私藏去处）`),
-    ...(localIntel?.places || []).slice(0, 8).map((p) => `${p.name}（${p.category}）`),
+    ...(myProfile.savedSpots || []).map((s) => `${s}（我私藏去处）`),
+    ...(localIntel?.partnerPlaces || []).slice(0, 8).map((p) => `${p.name}（${partnerCity}${p.category}）`),
   ];
 
-  // Prioritize custom-noted Douyin hotspots & pinned hotspots, then local city items, then national
-  const customHot = (localIntel?.customHotspots || []).map((h) => `${h}（用户刚刷到的抖音同城热梗）`);
+  // Strictly use partner's city-level board & custom hotspots
+  const customCityHot = (localIntel?.customHotspotsByCity?.[partnerCity] || []).map(
+    (h) => `${h}（用户从抖音${partnerCity}榜记入）`
+  );
   const pinnedHot = localIntel?.pinnedHotspots || [];
-  const cityHot = (localIntel?.douyinLocal || []).slice(0, 4).map((h) => h.title);
-  const nationalHot = (localIntel?.douyinNational || []).slice(0, 4).map((h) => h.title);
+  const cityBoardTitles = (localIntel?.cityBoardItems || []).slice(0, 6).map((h) => h.title);
+  const cityHotspots = Array.from(new Set([...customCityHot, ...pinnedHot, ...cityBoardTitles])).slice(0, 8);
 
-  const douyinHotspots = Array.from(new Set([...customHot, ...pinnedHot, ...cityHot, ...nationalHot])).slice(0, 8);
+  const myChanges = (myProfile.changeLog || []).slice(0, 5).map((c) => `[${c.time}] ${c.text}`);
+  const partnerChanges = (partner.changeLog || []).slice(0, 8).map((c) => `[${c.time}] ${c.text}`);
 
   return {
-    city,
+    myCity,
     partnerCity,
     isCrossCity,
-    weatherLine,
+    myWeatherLine,
+    partnerWeatherLine,
+    contrastLine,
     verifiedPlaces,
-    douyinHotspots,
+    cityHotspots,
+    myChanges,
+    partnerChanges,
   };
 }
 
@@ -57,65 +71,69 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
   const timeInfo = getTimeContext();
   const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
   const toneName = TONE_LABELS[tone] || '温和真诚';
-  const intel = formatLocalIntelSummary(myProfile, partner, localIntel);
+  const ctx = formatContextSummary(myProfile, partner, localIntel);
   const pendingHooks = (partner.hooks || []).filter((h) => h.status === 'pending');
 
   const scopeRule =
     scope === 'local'
-      ? '【范围倾向：聚焦本地】5 张卡片中至少 4 张围绕本地天气变化、本地真实去处或抖音本地热点展开，用“刚刷抖音看到咱们这边……”的日常口吻切入。'
+      ? `【范围倾向：贴近双方所在地】5 张卡片至少 4 张围绕「${ctx.partnerCity}天气 / ${ctx.partnerCity}市榜热点 / 双城温差对照」展开。${ctx.isCrossCity ? '注意双方异地：不要把我的天气当成她的天气，可自然用两地天气反差或关心她那边的天气与活动。' : ''}`
       : scope === 'universal'
-        ? '【范围倾向：不限地域】5 张卡片聚焦记忆回访、我的日常片段、共同兴趣与轻松问答，不刻意硬扯本地天气或店名。'
-        : '【范围倾向：智能混合】5 张卡片中：2 张自然借用本地天气/真实去处或抖音本地热点，3 张围绕她的待回访小事、生活日常片段与兴趣共鸣。';
+        ? '【范围倾向：不限地域】5 张卡片聚焦小事回访、我的日常片段、共同兴趣与轻松问答，不硬扯天气或地点。'
+        : `【范围倾向：智能混合】5 张卡片中：2 张结合${ctx.isCrossCity ? '双城温差或她所在市（' + ctx.partnerCity + '）天气与市榜热点' : '本地天气或' + ctx.partnerCity + '市榜热点'}，3 张围绕她的待回访小事、生活日常片段与兴趣共鸣。`;
 
   const systemPrompt = `你是一位懂分寸、有生活气息的中文相亲沟通参谋。请遵循以下铁律：
-1. 【拒绝审讯式查户口】：不要连发“吃了吗/在干嘛/周末干嘛”式的问答。先给出一个真实的小画面或观察，再留一个低压力的接话口。
-2. 【零虚构地点】：涉及具体店名或街区时，只能使用下方「已核实真实地点」里的名字；若没有合适的，请只聊菜系或请教她私藏的小店，绝不编造店名。
-3. 【抖音热点的自然用法】：引用抖音同城/热榜话题时，要像平时朋友随口聊天（“昨晚刷抖音看到…”），绝不能写成新闻播报腔或营销号口吻。
-4. 【真实自然人味】：保持“${toneName}”的微信真人语感，每条开场白 18~65 字，克制不油腻，不使用任何 Emoji 表情堆砌。
-5. 【严格返回 JSON】：只输出合法 JSON 对象，不要 markdown 代码块以外的解释。`;
+1. 【拒绝审讯式查户口】：不要连发“吃了吗/在干嘛/周末干嘛”式的问答。先给出一个真实的小画面或观察，再留一个低压力接话口。
+2. 【双城差异意识】：如果本人与对象不在同一个城市，绝对不能混淆两地天气和热点。本人感受的是本城天气，关心她或聊本地活动时要围绕「她所在的市」。
+3. 【敏感捕捉近期资料变化】：下方「近期资料变化」记录了用户刚刚修改的本人或对象信息（如换了城市、阶段变化、新增兴趣/口味/忌讳、新记下的小事）。生成开场时务必自然体现这些新变化，切忌输出过期信息。
+4. 【零虚构地点与自然口吻】：绝不编造店名，引用市榜热点时要像真人随口一提（“刚刷抖音${ctx.partnerCity}榜看到…”），不要像新闻播报。保持“${toneName}”的真人微信语感，18~65 字，不使用 Emoji。
+5. 【严格返回 JSON】：只输出合法 JSON 对象。`;
 
-  const userPrompt = `请为我生成 5 个今天的微信开场灵感。
+  const userPrompt = `请生成 5 个今天的微信开场建议。
 
-【当前时间与城市】
+【时间与双城气象】
 - 时间：${timeInfo.dateStr} ${timeInfo.weekday} ${timeInfo.period}
-- 我所在城市：${intel.city} ${myProfile.district || ''}
-- 对方所在城市：${intel.partnerCity} ${partner.district || ''} ${intel.isCrossCity ? '（双方当前异地）' : '（同城）'}
+- 我所在地：${ctx.myCity} ${myProfile.district || ''}｜天气：${ctx.myWeatherLine}
+- 她所在地：${ctx.partnerCity} ${partner.district || ''}｜天气：${ctx.partnerWeatherLine}
+- 双城对比：${ctx.contrastLine}
 - 当下情境：${moodTags.length ? moodTags.join('、') : '日常闲聊'}
-- 补充背景：${customContext || '无'}
+- 眼前背景：${customContext || '无'}
 
-【我的基本情况】
+【我的近况】
 - 状态：${myProfile.occupation || '正常上班'}
 - 兴趣：${(myProfile.hobbies || []).join('、') || '散步、美食'}
 - 沟通气质：${myProfile.vibe || '真诚松弛'}
 
-【她的档案】
+【她的最新档案】
 - 昵称：${partner.name}
 - 当前阶段：${stageName}
 - 职业作息：${partner.occupation || '未填写'}
-- 饮食喜好与忌口：${(partner.foodPrefs || []).join('、') || '暂无'}
+- 口味喜好与忌口：${(partner.foodPrefs || []).join('、') || '暂无'}
 - 兴趣标签：${(partner.interests || []).join('、') || '暂无'}
 - 忌讳雷区（严禁触碰）：${(partner.taboos || []).join('、') || '无'}
 - 备注：${partner.notes || '无'}
 - 待回访小事：${pendingHooks.length ? pendingHooks.map((h) => `「${h.content}」(时机:${h.triggerHint || '随时'})`).join('；') : '暂无'}
 
-【本地与抖音热点参考】
-- 天气趋势：${intel.weatherLine}
-- 已核实真实地点：${intel.verifiedPlaces.length ? intel.verifiedPlaces.join('、') : '暂无具体店名（勿编造）'}
-- 抖音本地与热议风向：${intel.douyinHotspots.length ? intel.douyinHotspots.join(' | ') : '暂无'}
+【近期资料变化（生成时需重点照顾这些更新）】
+- 我的变化：${ctx.myChanges.length ? ctx.myChanges.join('；') : '暂无新改动'}
+- 她的变化：${ctx.partnerChanges.length ? ctx.partnerChanges.join('；') : '暂无新改动'}
+
+【她所在市（${ctx.partnerCity}）参考】
+- 已核实真实地点：${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（勿编造）'}
+- ${ctx.partnerCity}市榜热点：${ctx.cityHotspots.length ? ctx.cityHotspots.join(' | ') : '暂无'}
 
 ${scopeRule}
 
-请严格返回如下 JSON 结构：
+严格返回 JSON：
 {
   "topics": [
     {
       "id": "t1",
-      "category": "天气关怀 | 本地寻味 | 抖音同城 | 小事回访 | 日常片段 | 兴趣共鸣 | 轻松二选一",
+      "category": "天气关怀 | 双城对比 | ${ctx.partnerCity}市榜 | 小事回访 | 日常片段 | 兴趣共鸣 | 轻松二选一",
       "isLocal": true,
-      "title": "6到12字的简短标题",
+      "title": "6到12字短标题",
       "opener": "可直接发微信的自然开场白",
-      "whyItWorks": "一句大白话点拨：为什么她看到这句更容易接话",
-      "linkedHook": "关联的记忆小事或本地线索名称，没有则留空字符串",
+      "whyItWorks": "一句大白话点拨：为什么这句更容易接话",
+      "linkedHook": "关联的变化、小事或市榜词条，没有留空字符串",
       "riskGuard": {
         "level": "green",
         "tip": "一句分寸提醒"
@@ -133,26 +151,27 @@ ${scopeRule}
 export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitle, extraContext, tone }) {
   const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
   const toneName = TONE_LABELS[tone] || '温和真诚';
-  const intel = formatLocalIntelSummary(myProfile, partner, localIntel);
+  const ctx = formatContextSummary(myProfile, partner, localIntel);
 
-  const systemPrompt = `你是一位懂分寸的中文相亲沟通参谋。围绕一个聊天切入点，推演出一棵对话延伸手稿：包含不同语气的开场、预判对方的 3 种典型回应、高点收尾与轻邀约契机。
+  const systemPrompt = `你是一位懂分寸的中文相亲沟通参谋。围绕一个切入点推演接话手稿，包含两种开场、三种典型回应分支、见好就收与轻邀约契机。
 要求：
-1. 不使用说教词和连续反问；对方回得短时要顺势给台阶或换画面，不要硬追问。
-2. 严禁编造本地店名，只用已核实地点或泛指品类。
+1. 注意本人（${ctx.myCity}）与对象（${ctx.partnerCity}）是否异地，异地时线下邀约要结合实际（如先约定好下次去她的城市/或线上陪伴，别当成同城随时约晚饭）。
+2. 充分参考「近期资料变化」，顺应最新的阶段、口味、忌讳和城市变更。
 3. 不使用 Emoji，语言像真人微信聊天。只输出合法 JSON。`;
 
   const userPrompt = `围绕以下主题推演接话思路：
 - 话题切入点：${topicTitle}
 - 补充背景：${extraContext || '无'}
 - 语感倾向：${toneName}
-- 她：${partner.name}（${stageName}，在 ${intel.partnerCity}，偏好：${(partner.foodPrefs || []).join('、') || '未知'}，兴趣：${(partner.interests || []).join('、') || '未知'}，雷区：${(partner.taboos || []).join('、') || '无'}）
-- 我：${myProfile.occupation || '上班族'}，兴趣：${(myProfile.hobbies || []).join('、')}
-- 本地参考：${intel.weatherLine}；真实去处：${intel.verifiedPlaces.slice(0, 5).join('、') || '无'}；抖音风向：${intel.douyinHotspots.slice(0, 3).join('、') || '无'}
+- 我（${ctx.myCity}，${ctx.myWeatherLine}）：${myProfile.occupation || '上班族'}，兴趣：${(myProfile.hobbies || []).join('、')}
+- 她（${partner.name}，${stageName}，在 ${ctx.partnerCity}，${ctx.partnerWeatherLine}）：口味 ${(partner.foodPrefs || []).join('、') || '未知'}，兴趣 ${(partner.interests || []).join('、') || '未知'}，雷区 ${(partner.taboos || []).join('、') || '无'}
+- 近期资料变化：${[...ctx.partnerChanges.slice(0, 4), ...ctx.myChanges.slice(0, 2)].join('；') || '无'}
+- ${ctx.partnerCity}市榜热点：${ctx.cityHotspots.slice(0, 3).join('、') || '无'}
 
 严格输出 JSON：
 {
   "title": "主题标题",
-  "summary": "一句话核心节奏：怎么从这个话题拉近距离",
+  "summary": "一句话推进思路",
   "openers": [
     { "style": "温和真诚", "text": "开场示例1", "note": "适用场景" },
     { "style": "轻松俏皮", "text": "开场示例2", "note": "适用场景" }
@@ -161,20 +180,20 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
     {
       "id": "b_positive",
       "type": "positive",
-      "label": "她积极接茬（回复较长或分享细节）",
+      "label": "她积极接茬（回得较长或分享细节）",
       "partnerExample": "她可能会回：……",
-      "strategy": "接话思路：接住情绪 + 补一段自己的真实经历",
+      "strategy": "接住情绪 + 补一段自己的真实经历",
       "replyOptions": ["接话示例1", "接话示例2"],
-      "riskTip": "注意留白，别光顾着夸她而忘了聊自己"
+      "riskTip": "别只顾着夸她而忘了聊自己"
     },
     {
       "id": "b_brief",
       "type": "brief",
       "label": "她回得简短（如“哈哈是呀”“还好”）",
       "partnerExample": "她可能会回：哈哈是呀 / 刚忙完",
-      "strategy": "零压力接话：给个轻松台阶，绝不追问为什么",
+      "strategy": "零压力给台阶，绝不追问为什么",
       "replyOptions": ["松弛接话1", "轻量换话题2"],
-      "riskTip": "回得短往往只是在忙或慢热，点到为止显情商"
+      "riskTip": "回得短往往只是在忙，点到为止显分寸"
     },
     {
       "id": "b_reverse",
@@ -183,11 +202,11 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
       "partnerExample": "她可能会回：我还行，你平时呢？",
       "strategy": "有画面感的回答 + 顺手留一个小钩子",
       "replyOptions": ["有细节的回答1", "带轻邀约暗示的回答2"],
-      "riskTip": "避免流水账汇报，两三句话留点好奇心"
+      "riskTip": "两三句话留点好奇心"
     }
   ],
   "closingTip": "聊到气氛正好时怎么见好就收",
-  "inviteHook": "聊得投机时如何自然带出线下见面（如时机未到请写明先沉淀）"
+  "inviteHook": "如何顺势埋下线下见面契机（异地请给出合理节奏）"
 }`;
 
   return [
@@ -199,6 +218,7 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
 export function buildExpandNodePrompt({ myProfile, partner, topicTitle, branchLabel, parentStrategy, actualReplyOrFocus, tone }) {
   const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
   const toneName = TONE_LABELS[tone] || '温和真诚';
+  const latestChanges = (partner.changeLog || []).slice(0, 3).map((c) => c.text).join('；');
 
   const systemPrompt = `你是中文相亲沟通参谋，帮用户沿着当前对话继续往下推演一层自然接话。不使用 Emoji，只输出合法 JSON。`;
   const userPrompt = `当前对话上下文：
@@ -206,8 +226,9 @@ export function buildExpandNodePrompt({ myProfile, partner, topicTitle, branchLa
 - 当前分支：${branchLabel}
 - 上一步思路：${parentStrategy}
 - 她刚回复的内容 / 想聊的方向：${actualReplyOrFocus || '请沿着当前分支自然推进一层'}
-- 她：${partner.name}（${stageName}，兴趣：${(partner.interests || []).join('、')}，雷区：${(partner.taboos || []).join('、') || '无'}）
-- 语感：${toneName}，我的背景：${myProfile.occupation || ''}
+- 她：${partner.name}（${stageName}，在${partner.city || myProfile.city}，兴趣：${(partner.interests || []).join('、')}，雷区：${(partner.taboos || []).join('、') || '无'}）
+- 近期资料变化：${latestChanges || '无'}
+- 语感：${toneName}，我的背景：${myProfile.occupation || ''}（在${myProfile.city}）
 
 输出 JSON：
 {
@@ -253,41 +274,57 @@ ${chatNotes}
   ];
 }
 
-/* ------------------ 离线示例兜底（未填 Key 时也可先预览体验） ------------------ */
+/* ------------------ 离线示例兜底 ------------------ */
 
 export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) {
-  const city = partner.city || myProfile.city || '赣州';
-  const weather = localIntel?.weather;
-  const firstDelta = weather
-    ? `${city}今天 ${weather.currentTemp}°C（${weather.currentDesc}）`
-    : `${city}这几天早晚有点微凉`;
-  const firstPlace = localIntel?.places?.[0]?.name || myProfile.savedSpots?.[0] || '';
+  const myCity = normalizeCityName(myProfile.city || '赣州');
+  const partnerCity = normalizeCityName(partner.city || myCity);
+  const isCrossCity = myCity !== partnerCity;
+
+  const myW = localIntel?.myWeather;
+  const partnerW = isCrossCity ? localIntel?.partnerWeather : myW;
+
+  const weatherText = isCrossCity
+    ? myW && partnerW
+      ? `我这边${myCity}今天 ${myW.currentTemp}°C ${myW.currentDesc}，看你那边${partnerCity} ${partnerW.currentTemp}°C ${partnerW.currentDesc}`
+      : `我看天气说${partnerCity}这两天早晚温差有点明显`
+    : partnerW
+      ? `${partnerCity}今天 ${partnerW.currentTemp}°C（${partnerW.currentDesc}）`
+      : `${partnerCity}这几天早晚有点微凉`;
+
+  const customCityHot = localIntel?.customHotspotsByCity?.[partnerCity] || [];
   const firstHotspot =
-    localIntel?.customHotspots?.[0] ||
+    customCityHot[0] ||
     localIntel?.pinnedHotspots?.[0] ||
-    localIntel?.douyinLocal?.[0]?.title ||
-    localIntel?.douyinNational?.[0]?.title ||
-    `${city}江边夜景`;
+    localIntel?.cityBoardItems?.[0]?.title ||
+    `${partnerCity}周末美食夜市`;
+
   const pendingHook = (partner.hooks || []).find((h) => h.status === 'pending');
+  const latestChange = partner.changeLog?.[0]?.text || myProfile.changeLog?.[0]?.text || '';
+  const firstPlace = localIntel?.partnerPlaces?.[0]?.name || myProfile.savedSpots?.[0] || '';
 
   const localCards = [
     {
       id: 'demo_weather',
-      category: '天气关怀',
+      category: isCrossCity ? '双城对比' : '天气关怀',
       isLocal: true,
-      title: `${city}天凉日常关心`,
-      opener: `看天气说${firstDelta}，我今天早上出门差点穿少了。你这两天早晚通勤记得多带件外套。`,
-      whyItWorks: '先说自己差点穿少的真实小事，再顺带关心她，没有“多喝热水”的说教感。',
-      linkedHook: `${city}实时天气`,
+      title: isCrossCity ? `${myCity}与${partnerCity}的温差` : `${partnerCity}天凉关心`,
+      opener: isCrossCity
+        ? `${weatherText}，感觉两地差得还挺多的。你出门记得看下温度，别穿少了。`
+        : `刚出门发现${weatherText}，差点穿少了。你这两天早晚通勤记得多带件外套。`,
+      whyItWorks: isCrossCity
+        ? '先分享自己这边的体感，再自然带到她所在城市的天气，有真实的挂念感。'
+        : '先说自己差点穿少的真实小事再关心她，没有说教感。',
+      linkedHook: isCrossCity ? `${myCity} ↔ ${partnerCity}气象` : `${partnerCity}天气`,
       riskGuard: { level: 'green', tip: '点到为止即可，别连续追问穿了几件' },
     },
     {
-      id: 'demo_douyin_local',
-      category: '抖音同城',
+      id: 'demo_city_board',
+      category: `${partnerCity}市榜`,
       isLocal: true,
-      title: `从抖音同城「${firstHotspot.slice(0, 12)}」聊起`,
-      opener: `昨晚刷抖音同城老刷到「${firstHotspot}」，看得我都有点心动。你平时在${city}周末常去那边逛吗，还是有更安静的宝藏去处？`,
-      whyItWorks: '用真实刷到的同城动态开场，顺势请教她私藏的去处，不审讯又能摸清她的周末偏好。',
+      title: `聊起「${firstHotspot.slice(0, 12)}」`,
+      opener: `昨晚刷抖音${partnerCity}榜老看到「${firstHotspot}」，你平时周末去过那边吗，还是本地人一般都躲着人多去别处逛？`,
+      whyItWorks: `用「${partnerCity}市榜」正在热议的事自然请教当地人的真实感受，轻松不生硬。`,
       linkedHook: firstHotspot,
       riskGuard: { level: 'green', tip: '保持随口一聊的语气，别像背新闻标题' },
     },
@@ -296,23 +333,27 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
   const universalCards = [
     {
       id: 'demo_hook',
-      category: '小事回访',
+      category: latestChange ? '近况更新' : '小事回访',
       isLocal: false,
-      title: pendingHook ? '回访她上次提过的小事' : '最近单曲循环的歌',
-      opener: pendingHook
-        ? `对了，突然想起「${pendingHook.content.replace(/^上次提到/, '')}」，后来去成没有呀？`
-        : '刚刚单曲循环了一首老歌突然想到你，你平时散步或看展的时候一般听偏安静点的歌吗？',
-      whyItWorks: '记住对方几天前随口说过的小细节，比问十句“在干嘛”都更让人有被放在心上的感觉。',
-      linkedHook: pendingHook ? pendingHook.content : '',
+      title: latestChange ? '顺应近期新变化' : pendingHook ? '回访她上次提过的小事' : '最近单曲循环的歌',
+      opener: latestChange
+        ? `对了，想起你最近${latestChange.replace(/^[^：]+：/, '')}，这方面平时你一般更看重哪一块呀？`
+        : pendingHook
+          ? `对了，突然想起「${pendingHook.content.replace(/^上次提到/, '')}」，后来去成没有呀？`
+          : '刚刚单曲循环了一首老歌突然想到你，你平时散步的时候一般听偏安静点的歌吗？',
+      whyItWorks: latestChange
+        ? '刚更新的资料第一时间自然融入对话，说明你有认真记住她的近况变化。'
+        : '记住对方随口说过的小细节，比问十句“在干嘛”都更让人觉得被放在心上。',
+      linkedHook: latestChange || (pendingHook ? pendingHook.content : ''),
       riskGuard: { level: 'green', tip: '自然提起就好，别像核对清单一样罗列太多细节' },
     },
     {
       id: 'demo_slice',
       category: '日常片段',
       isLocal: false,
-      title: firstPlace ? `路过${firstPlace.slice(0, 8)}的小分享` : '下班后的松弛小事',
+      title: firstPlace ? `散步想到${firstPlace.slice(0, 8)}` : '下班后的松弛小事',
       opener: firstPlace
-        ? `傍晚路过${firstPlace}附近吹了会儿风，感觉一天的班味都散了不少。你今天工作节奏还算顺心吗？`
+        ? `傍晚吹了会儿风突然想到${firstPlace}那种安静的氛围，你今天忙完手头的事没有？`
         : '刚忙完手头这一摊，给自己泡了杯热茶喘口气。你今天忙得过来吗，还是已经下班放空了？',
       whyItWorks: '先递出一个放松的日常画面，给对方留出吐槽工作或聊聊下班小事的轻松空间。',
       linkedHook: firstPlace || '',
@@ -331,13 +372,7 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
   ];
 
   if (scope === 'local') {
-    return [
-      localCards[0],
-      localCards[1],
-      { ...universalCards[1], isLocal: true, category: '本地去处' },
-      { ...universalCards[0], isLocal: true },
-      universalCards[2],
-    ];
+    return [localCards[0], localCards[1], { ...universalCards[1], isLocal: true }, universalCards[0], universalCards[2]];
   }
   if (scope === 'universal') {
     return [
@@ -359,8 +394,12 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
   return [localCards[0], universalCards[0], localCards[1], universalCards[1], universalCards[2]];
 }
 
-export function buildDemoTopicTree({ topicTitle }) {
+export function buildDemoTopicTree({ topicTitle, myProfile, partner }) {
   const cleanTitle = topicTitle || '从日常小事聊到周末去处';
+  const myCity = normalizeCityName(myProfile?.city || '赣州');
+  const partnerCity = normalizeCityName(partner?.city || myCity);
+  const isCrossCity = myCity !== partnerCity;
+
   return {
     title: cleanTitle,
     summary: '先用低压力的生活观察开场，根据她回复的热度决定继续深挖故事，还是顺势给个台阶收尾。',
@@ -409,13 +448,15 @@ export function buildDemoTopicTree({ topicTitle }) {
         strategy: '用“1 个具体细节 + 1 个真实感受 + 1 个轻钩子”回答，避免干巴巴报流水账。',
         replyOptions: [
           '我属于表面随缘但心里悄悄记了小清单的那种，最近刚好在物色一家口碑不错的小馆子，改天你也可以参谋下。',
-          '刚才下班去江边走了二十分钟，吹完风班味少了一半。你平时下班有什么快速回血的小习惯吗？',
+          '刚才下班出去走了二十分钟，吹完风班味少了一半。你平时下班有什么快速回血的小习惯吗？',
         ],
         riskTip: '回答保持两三句话以内，留一点好奇感更自然。',
       },
     ],
     closingTip: '聊到双方刚笑完一个梗、气氛最好的时候，主动说一句“不耽误你早点休息，明天聊”，比聊到没话干尬好十倍。',
-    inviteHook: '如果她顺着聊起某条街区或美食，可以轻描淡写接一句：“那正好这周末天气不错，要不要一起去逛逛验证一下？”',
+    inviteHook: isCrossCity
+      ? `目前在${myCity}与${partnerCity}两地，可先种草约定：“等这阵忙完找个周末我去${partnerCity}逛逛，到时你当一回向导带我去尝尝！”`
+      : '如果她顺着聊起某条街区或美食，可以轻描淡写接一句：“那正好这周末天气不错，要不要一起去逛逛验证一下？”',
   };
 }
 
@@ -430,6 +471,6 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
       '我懂这种感觉，有时候一个小细节对了真的能开心好几天。',
     ],
     riskTip: '每轮控制在两三句话以内，千万别写成长篇大论。',
-    nextPivot: '如果她继续热聊，下轮就可以自然顺到“周末实地去试试”的轻邀约。',
+    nextPivot: '如果她继续热聊，下轮就可以自然顺到下次见面的轻邀约。',
   };
 }

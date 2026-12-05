@@ -1,25 +1,31 @@
-// 语桥 ChatSpark — 主交互控制器（纯本地 BYOK · 温润纸墨手账版）
+// 语桥 ChatSpark — 主交互控制器（双城气象 + 对象市榜 + 资料变更追踪 + 极简手账）
 import {
   STAGE_LABELS,
   STAGE_ORDER,
   TONE_LABELS,
   createDefaultState,
+  diffMyProfile,
+  diffPartnerProfile,
   exportBackupJSON,
   generateId,
   getActiveProfile,
   loadState,
   parseBackupJSON,
+  recordChangeLog,
   saveState,
 } from './storage.js';
 import {
   CHINA_PRESET_CITIES,
   buildDouyinSearchUrl,
+  buildWeatherContrast,
   cleanPastedDouyinText,
-  fetchDouyinLocalHotspots,
+  fetchCityBillboard,
   fetchLocalWeatherDelta,
   geocodeCity,
   locateCurrentDevice,
+  normalizeCityName,
   refreshFullLocalIntel,
+  resolveCityCoords,
 } from './local-intel.js';
 import {
   buildDailyTopicsPrompt,
@@ -46,7 +52,6 @@ const SCOPE_LABELS = {
 let state = loadState();
 let selectedMoods = new Set();
 let expandedProfileId = null;
-let activeDouyinTab = 'local'; // local | national
 let toastTimer = null;
 
 function esc(str) {
@@ -69,7 +74,7 @@ function showToast(msg, duration = 2400) {
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    showToast('已复制到剪贴板');
+    showToast('已复制');
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -79,7 +84,44 @@ async function copyText(text) {
     ta.select();
     document.execCommand('copy');
     document.body.removeChild(ta);
-    showToast('已复制到剪贴板');
+    showToast('已复制');
+  }
+}
+
+function autoResizeTextarea(ta) {
+  if (!ta) return;
+  ta.style.height = 'auto';
+  const next = Math.min(Math.max(ta.scrollHeight, 44), 150);
+  ta.style.height = `${next}px`;
+}
+
+function initAutoGrow(root = document) {
+  root.querySelectorAll('.auto-grow').forEach((ta) => {
+    autoResizeTextarea(ta);
+    if (!ta.dataset.autogrowBound) {
+      ta.dataset.autogrowBound = '1';
+      ta.addEventListener('input', () => autoResizeTextarea(ta));
+    }
+  });
+}
+
+function markProfileMutated() {
+  state.profileVersion = (Number(state.profileVersion) || 1) + 1;
+}
+
+function recordMyChange(entries) {
+  if (recordChangeLog(state.myProfile, entries)) {
+    markProfileMutated();
+    saveState(state);
+    renderStaleIndicator();
+  }
+}
+
+function recordPartnerChange(partner, entries) {
+  if (recordChangeLog(partner, entries)) {
+    markProfileMutated();
+    saveState(state);
+    renderStaleIndicator();
   }
 }
 
@@ -90,9 +132,7 @@ function hasApiKey() {
 function formatMastheadDate() {
   const now = new Date();
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  const m = now.getMonth() + 1;
-  const d = now.getDate();
-  return `${m}月${d}日 · ${weekdays[now.getDay()]}`;
+  return `${now.getMonth() + 1}月${now.getDate()}日 · ${weekdays[now.getDay()]}`;
 }
 
 function applyTheme() {
@@ -109,15 +149,23 @@ function updateApiStatusUI() {
   if (configured) {
     keyDot.className = 'status-dot key-dot online';
     modeDot.className = 'status-dot online';
-    modeText.textContent = `${provider.name} · 本机密钥已就绪`;
+    modeText.textContent = provider.name;
   } else {
     keyDot.className = 'status-dot key-dot warn';
     modeDot.className = 'status-dot warn';
-    modeText.textContent = '点此填 DeepSeek Key（当前示例模式）';
+    modeText.textContent = '填 Key';
   }
 }
 
-/* ------------------ 弹窗 / 抽屉辅助 ------------------ */
+function renderStaleIndicator() {
+  const dot = document.getElementById('daily-stale-dot');
+  if (!dot) return;
+  const hasItems = (state.dailyTopics.items || []).length > 0;
+  const isStale = hasItems && Number(state.dailyTopics.generatedAtProfileVersion) !== Number(state.profileVersion);
+  dot.classList.toggle('hidden', !isStale);
+}
+
+/* ------------------ 抽屉弹窗 ------------------ */
 function openSheet(title, renderFn) {
   const backdrop = document.getElementById('sheet-backdrop');
   const titleEl = document.getElementById('sheet-title');
@@ -125,6 +173,7 @@ function openSheet(title, renderFn) {
   titleEl.textContent = title;
   body.innerHTML = '';
   renderFn(body);
+  initAutoGrow(body);
   backdrop.classList.remove('hidden');
   backdrop.setAttribute('aria-hidden', 'false');
 }
@@ -135,16 +184,15 @@ function closeSheet() {
   backdrop.setAttribute('aria-hidden', 'true');
 }
 
-/* ------------------ 顶部与今日视图渲染 ------------------ */
+/* ------------------ 今日视图 ------------------ */
 function updateDailyPrefsSummary() {
   const el = document.getElementById('daily-prefs-summary');
   if (!el) return;
   const scopeLabel = SCOPE_LABELS[state.dailyTopics.scope] || '智能混合';
   const toneLabel = TONE_LABELS[state.dailyTopics.tone] || '温和真诚';
   const parts = [scopeLabel, toneLabel];
-  if (selectedMoods.size > 0) parts.push(`${selectedMoods.size}个情境`);
-  const ctxVal = document.getElementById('daily-custom-context')?.value?.trim();
-  if (ctxVal) parts.push('有背景补充');
+  if (selectedMoods.size > 0) parts.push(`${selectedMoods.size}情境`);
+  if (document.getElementById('daily-custom-context')?.value?.trim()) parts.push('有背景');
   el.textContent = parts.join(' · ');
 
   document.querySelectorAll('#scope-tabs .text-tab-btn').forEach((btn) => {
@@ -161,15 +209,15 @@ function renderPartnerSummary() {
   document.getElementById('nav-avatar-seal').textContent = initial;
   document.getElementById('nav-partner-name').textContent = p.name;
   document.getElementById('daily-partner-stage').textContent = STAGE_LABELS[p.stage] || '熟悉好感';
-  document.getElementById('tree-partner-kicker').textContent = `对象：${p.name}（${STAGE_LABELS[p.stage] || ''}）`;
+  document.getElementById('tree-partner-badge').textContent = p.name;
 
   const pendingCount = (p.hooks || []).filter((h) => h.status === 'pending').length;
-  const loc = [p.city || state.myProfile.city, p.district].filter(Boolean).join('·');
-  document.getElementById('daily-partner-meta').textContent = `${loc} · ${pendingCount} 条待回访`;
+  const pCity = normalizeCityName(p.city || state.myProfile.city || '赣州');
+  document.getElementById('daily-partner-meta').textContent = `${pCity} · ${pendingCount} 待回访`;
 
   const tabooStrip = document.getElementById('daily-taboo-strip');
   if (p.taboos && p.taboos.length > 0) {
-    tabooStrip.textContent = `留意忌讳：${p.taboos.join('、')}`;
+    tabooStrip.textContent = `忌讳：${p.taboos.join('、')}`;
     tabooStrip.classList.remove('hidden');
   } else {
     tabooStrip.classList.add('hidden');
@@ -177,24 +225,25 @@ function renderPartnerSummary() {
 }
 
 function renderDailyHeaderContext() {
-  const dateStr = formatMastheadDate();
-  document.getElementById('masthead-date').textContent = dateStr;
-  document.getElementById('daily-kicker').textContent = `${dateStr} · 私人话题手账`;
+  document.getElementById('masthead-date').textContent = formatMastheadDate();
 
-  const city = state.myProfile.city || '赣州';
-  document.getElementById('daily-city-label').textContent = city;
+  const p = getActiveProfile(state);
+  const myCity = normalizeCityName(state.myProfile.city || '赣州');
+  const partnerCity = normalizeCityName(p.city || myCity);
+  const isCrossCity = myCity !== partnerCity;
   const intel = state.localIntelCache;
+  const myW = intel?.myWeather;
+  const partnerW = isCrossCity ? intel?.partnerWeather : myW;
   const briefEl = document.getElementById('daily-weather-brief');
 
-  const hotCount = (intel?.douyinLocal?.length || 0) + (intel?.customHotspots?.length || 0);
-  if (intel && intel.weather) {
-    const w = intel.weather;
-    const hotNote = hotCount > 0 ? ` · ${hotCount}条抖音同城` : '';
-    briefEl.textContent = `${w.currentTemp}°C ${w.currentDesc}${hotNote}`;
-  } else if (hotCount > 0) {
-    briefEl.textContent = `${hotCount}条抖音本地热点 · 点此查天气`;
+  if (isCrossCity) {
+    const t1 = myW ? `${myCity} ${myW.currentTemp}°C ${myW.currentDesc}` : myCity;
+    const t2 = partnerW ? `${partnerCity} ${partnerW.currentTemp}°C ${partnerW.currentDesc}` : partnerCity;
+    briefEl.textContent = `${t1} / ${t2}`;
+  } else if (myW) {
+    briefEl.textContent = `${myCity} ${myW.currentTemp}°C ${myW.currentDesc} · ${partnerCity}市榜`;
   } else {
-    briefEl.textContent = '点此刷新同城天气与抖音热点';
+    briefEl.textContent = `${myCity} · 点击同步天气与${partnerCity}市榜`;
   }
 }
 
@@ -205,11 +254,8 @@ function renderDailyTopics() {
 
   if (items.length === 0) {
     timeEl.textContent = '';
-    list.innerHTML = `
-      <div class="paper-card empty-note">
-        点上方「写 5 个今日开场」，<br>
-        会结合 ${esc(getActiveProfile(state).name)} 的近况小事、${esc(state.myProfile.city || '赣州')}天气与抖音本地热点为你写几句自然的微信开场。
-      </div>`;
+    list.innerHTML = `<div class="paper-card empty-note">点「写 5 个开场」即可生成。</div>`;
+    renderStaleIndicator();
     return;
   }
 
@@ -217,13 +263,13 @@ function renderDailyTopics() {
     ? new Date(state.dailyTopics.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
     : '';
 
-  const riskLabel = { green: '自然安全', yellow: '注意分寸', red: '谨慎试探' };
   const riskDot = { green: 'online', yellow: 'warn', red: 'danger' };
 
   list.innerHTML = items
     .map((item, idx) => {
       const num = String(idx + 1).padStart(2, '0');
       const level = item.riskGuard?.level || 'green';
+      const hasDetail = Boolean(item.whyItWorks || item.linkedHook || item.riskGuard?.tip);
       return `
       <article class="note-card">
         <div class="note-card-head">
@@ -231,21 +277,25 @@ function renderDailyTopics() {
             <span class="issue-num">${num}</span>
             <span class="note-category ${item.isLocal ? 'local' : ''}">${esc(item.category || '话题')}</span>
           </div>
-          <span class="risk-indicator">
-            <span class="status-dot ${riskDot[level] || 'online'}"></span>
-            <span>${esc(riskLabel[level] || '自然安全')}</span>
-          </span>
+          <span class="status-dot ${riskDot[level] || 'online'}" title="分寸参考"></span>
         </div>
         <h3 class="note-title">${esc(item.title)}</h3>
         <blockquote class="note-opener">${esc(item.opener)}</blockquote>
-        <div class="note-insight-box">
-          <div>${esc(item.whyItWorks)}</div>
-          ${item.linkedHook ? `<div class="note-hook-ref">线索：${esc(item.linkedHook)}</div>` : ''}
-          ${item.riskGuard?.tip ? `<div class="note-risk-tip">分寸提醒：${esc(item.riskGuard.tip)}</div>` : ''}
-        </div>
+        ${
+          hasDetail
+            ? `<details class="note-details">
+                <summary>思路</summary>
+                <div class="note-details-body">
+                  ${item.whyItWorks ? `<div>${esc(item.whyItWorks)}</div>` : ''}
+                  ${item.linkedHook ? `<div class="note-hook-ref">线索：${esc(item.linkedHook)}</div>` : ''}
+                  ${item.riskGuard?.tip ? `<div class="note-risk-tip">分寸：${esc(item.riskGuard.tip)}</div>` : ''}
+                </div>
+              </details>`
+            : ''
+        }
         <div class="note-actions">
-          <button type="button" class="ghost-btn" data-copy-topic="${idx}">复制这句</button>
-          <button type="button" class="ghost-btn accent" data-tree-topic="${idx}">展开接话推演 →</button>
+          <button type="button" class="ghost-btn" data-copy-topic="${idx}">复制</button>
+          <button type="button" class="ghost-btn accent" data-tree-topic="${idx}">接话推演 →</button>
         </div>
       </article>`;
     })
@@ -263,11 +313,15 @@ function renderDailyTopics() {
       const idx = Number(btn.getAttribute('data-tree-topic'));
       const item = items[idx];
       if (!item) return;
-      document.getElementById('tree-topic-input').value = `${item.title}：${item.opener}`;
+      const inp = document.getElementById('tree-topic-input');
+      inp.value = `${item.title}：${item.opener}`;
+      autoResizeTextarea(inp);
       switchTab('view-tree');
       handleGenerateTree(item.title, item.opener);
     });
   });
+
+  renderStaleIndicator();
 }
 
 /* ------------------ 接话推演视图 ------------------ */
@@ -277,8 +331,8 @@ function renderTreeChildren(children) {
     .map(
       (child) => `
       <div class="child-branch-box">
-        <div style="font-size:14px;font-weight:600;margin-bottom:4px;">再往下：${esc(child.nodeTitle)}</div>
-        <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px;">${esc(child.partnerContext)} · ${esc(child.strategy)}</div>
+        <div style="font-size:14px;font-weight:600;margin-bottom:4px;">${esc(child.nodeTitle)}</div>
+        <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px;">${esc(child.strategy)}</div>
         ${(child.replyOptions || [])
           .map(
             (rep) => `
@@ -288,8 +342,7 @@ function renderTreeChildren(children) {
           </div>`
           )
           .join('')}
-        ${child.nextPivot ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:6px;">顺势转向：${esc(child.nextPivot)}</div>` : ''}
-        ${child.riskTip ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">提醒：${esc(child.riskTip)}</div>` : ''}
+        ${child.nextPivot ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:6px;">转向：${esc(child.nextPivot)}</div>` : ''}
       </div>`
     )
     .join('');
@@ -302,10 +355,7 @@ function renderTreeStage() {
   const activeTree = state.topicTrees.find((t) => t.id === state.activeTreeId) || state.topicTrees[0];
 
   if (!activeTree) {
-    stageEl.innerHTML = `
-      <div class="paper-card empty-note">
-        在上方输入一句话，或从「今日」点击任意信笺的「展开接话推演」，即可推演她的三种反应与后续接话。
-      </div>`;
+    stageEl.innerHTML = `<div class="paper-card empty-note">输入一句话题或从「今日」点接话推演。</div>`;
   } else {
     const data = activeTree.tree;
     stageEl.innerHTML = `
@@ -315,8 +365,7 @@ function renderTreeStage() {
             <span class="issue-num">开场</span>
             <span class="section-bar-meta">${esc(activeTree.partnerName || '')}</span>
           </div>
-          <h3 style="margin:6px 0;font-family:var(--font-serif);font-size:20px;">${esc(data.title)}</h3>
-          <p style="margin:0 0 10px;font-size:14px;color:var(--ink-secondary);">${esc(data.summary)}</p>
+          <h3 style="margin:6px 0;font-family:var(--font-serif);font-size:19px;">${esc(data.title)}</h3>
           ${(data.openers || [])
             .map(
               (op) => `
@@ -326,7 +375,6 @@ function renderTreeStage() {
                 <button type="button" class="ghost-btn accent" data-copy-text="${esc(op.text)}">复制</button>
               </div>
               <div style="font-size:15px;line-height:1.55;">${esc(op.text)}</div>
-              <div style="font-size:12px;color:var(--ink-muted);margin-top:4px;">${esc(op.note)}</div>
             </div>`
             )
             .join('')}
@@ -338,7 +386,7 @@ function renderTreeStage() {
           <div class="timeline-block tone-${esc(br.type || 'reverse')}">
             <div style="font-size:15px;font-weight:600;">${esc(br.label)}</div>
             <div style="font-size:13px;color:var(--ink-muted);margin:4px 0 8px;">${esc(br.partnerExample)}</div>
-            <div style="font-size:14px;margin-bottom:6px;"><strong>应对思路：</strong>${esc(br.strategy)}</div>
+            <div style="font-size:13px;color:var(--ink-secondary);margin-bottom:6px;">${esc(br.strategy)}</div>
             ${(br.replyOptions || [])
               .map(
                 (rep) => `
@@ -348,11 +396,10 @@ function renderTreeStage() {
               </div>`
               )
               .join('')}
-            ${br.riskTip ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:8px;">避坑：${esc(br.riskTip)}</div>` : ''}
             ${renderTreeChildren(br.children)}
             <div style="margin-top:10px;">
               <button type="button" class="outline-btn" style="width:100%;" data-expand-branch="${esc(br.id)}">
-                填入她的实际回复，继续往下推演
+                填入她的回复继续推演
               </button>
             </div>
           </div>`
@@ -361,8 +408,8 @@ function renderTreeStage() {
 
         <div class="timeline-block">
           <div class="issue-num" style="margin-bottom:6px;">收尾与见面</div>
-          <p style="margin:0 0 8px;font-size:14px;"><strong>见好就收：</strong>${esc(data.closingTip)}</p>
-          <p style="margin:0;font-size:14px;color:var(--ink-secondary);"><strong>轻邀约时机：</strong>${esc(data.inviteHook)}</p>
+          <p style="margin:0 0 6px;font-size:14px;">${esc(data.closingTip)}</p>
+          <p style="margin:0;font-size:14px;color:var(--ink-secondary);">${esc(data.inviteHook)}</p>
         </div>
       </div>`;
 
@@ -381,7 +428,7 @@ function renderTreeStage() {
 
   countEl.textContent = `${state.topicTrees.length} 份`;
   if (state.topicTrees.length === 0) {
-    historyEl.innerHTML = '<div class="empty-note">暂无推演记录</div>';
+    historyEl.innerHTML = '<div class="empty-note">暂无记录</div>';
   } else {
     historyEl.innerHTML = state.topicTrees
       .map(
@@ -420,12 +467,12 @@ function renderTreeStage() {
 function openExpandNodeSheet(treeSession, branch) {
   openSheet('继续往下接话', (body) => {
     body.innerHTML = `
-      <div style="font-size:13px;color:var(--ink-secondary);">当前分支：${esc(branch.label)}</div>
+      <div style="font-size:13px;color:var(--ink-secondary);">${esc(branch.label)}</div>
       <div>
-        <label class="field-label" for="sheet-actual-reply">她实际回复了什么，或你想往哪聊？（可留空自动延伸）</label>
-        <textarea id="sheet-actual-reply" class="paper-textarea" rows="3" placeholder="例如：她说自己也去过郁孤台那边，或者只回了一个表情"></textarea>
+        <label class="field-label" for="sheet-actual-reply">她的回复或想聊的方向</label>
+        <textarea id="sheet-actual-reply" class="paper-textarea auto-grow" rows="2" placeholder="可留空自动推演"></textarea>
       </div>
-      <button type="button" class="primary-btn" id="btn-confirm-expand">生成下一轮回复建议</button>
+      <button type="button" class="primary-btn" id="btn-confirm-expand">生成下一轮</button>
     `;
     document.getElementById('btn-confirm-expand').addEventListener('click', async () => {
       const btn = document.getElementById('btn-confirm-expand');
@@ -448,7 +495,6 @@ function openExpandNodeSheet(treeSession, branch) {
           childNode = await callLLM({ messages, settings: state.settings, temperature: 0.78 });
         } else {
           childNode = buildDemoExpandedNode({ branchLabel: branch.label, actualReplyOrFocus });
-          showToast('示例模式：已生成下一轮思路');
         }
         branch.children = branch.children || [];
         branch.children.push(childNode);
@@ -458,7 +504,7 @@ function openExpandNodeSheet(treeSession, branch) {
       } catch (err) {
         showToast(err.message || '生成失败', 3400);
         btn.disabled = false;
-        btn.textContent = '生成下一轮回复建议';
+        btn.textContent = '生成下一轮';
       }
     });
   });
@@ -478,9 +524,11 @@ function renderProfilesView() {
       const isActive = p.id === activeId;
       const hooks = p.hooks || [];
       const pendingCount = hooks.filter((h) => h.status === 'pending').length;
-      const loc = [p.city || state.myProfile.city, p.district].filter(Boolean).join('·');
+      const pCity = normalizeCityName(p.city || state.myProfile.city);
+      const loc = [pCity, p.district].filter(Boolean).join('·');
       const occ = p.occupation ? p.occupation.split('·')[0].trim() : '未填职业';
       const initial = (p.name || '她').slice(0, 1);
+      const logs = p.changeLog || [];
 
       return `
       <div class="dossier-card ${isActive ? 'active-target' : ''}">
@@ -491,10 +539,10 @@ function renderProfilesView() {
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span style="font-size:16px;font-weight:600;">${esc(p.name)}</span>
                 <span class="stage-tag">${esc(STAGE_LABELS[p.stage] || '初识')}</span>
-                ${isActive ? '<span style="font-size:11px;color:var(--accent);font-weight:600;">当前对话</span>' : ''}
+                ${isActive ? '<span style="font-size:11px;color:var(--accent);font-weight:600;">当前</span>' : ''}
               </div>
               <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">
-                ${esc(loc)} · ${esc(occ)} · ${pendingCount} 条待回访
+                ${esc(loc)} · ${esc(occ)} · ${pendingCount} 待回访
               </div>
             </div>
           </div>
@@ -508,13 +556,13 @@ function renderProfilesView() {
             ? `
           <div class="dossier-body">
             <div style="display:flex;flex-wrap:wrap;gap:8px;padding:12px 0;">
-              ${!isActive ? `<button type="button" class="outline-btn" data-activate-profile="${esc(p.id)}">设为当前对象</button>` : ''}
+              ${!isActive ? `<button type="button" class="outline-btn" data-activate-profile="${esc(p.id)}">设为当前</button>` : ''}
               <button type="button" class="outline-btn" data-edit-profile="${esc(p.id)}">编辑资料</button>
               ${state.profiles.length > 1 ? `<button type="button" class="ghost-btn danger" data-delete-profile="${esc(p.id)}">删除</button>` : ''}
             </div>
 
             <div style="margin-bottom:12px;">
-              <span class="field-label">关系节奏</span>
+              <span class="field-label">阶段</span>
               <div class="stage-ruler">
                 ${STAGE_ORDER.map(
                   (st) => `
@@ -526,32 +574,32 @@ function renderProfilesView() {
               ${p.notes ? `<div style="font-size:13px;color:var(--ink-secondary);margin-top:8px;">备注：${esc(p.notes)}</div>` : ''}
             </div>
 
-            <div style="padding:12px 0;border-top:1px dashed var(--hairline-strong);display:flex;flex-direction:column;gap:8px;">
-              <div><span class="field-label" style="display:inline;margin-right:6px;">口味偏好</span><span style="font-size:13px;">${esc((p.foodPrefs || []).join('、') || '暂无')}</span></div>
-              <div><span class="field-label" style="display:inline;margin-right:6px;">兴趣标签</span><span style="font-size:13px;">${esc((p.interests || []).join('、') || '暂无')}</span></div>
-              <div><span class="field-label" style="display:inline;margin-right:6px;color:var(--danger);">留意忌讳</span><span style="font-size:13px;color:var(--danger);">${esc((p.taboos || []).join('、') || '无')}</span></div>
+            <div style="padding:10px 0;border-top:1px dashed var(--hairline-strong);display:flex;flex-direction:column;gap:6px;font-size:13px;">
+              <div><span style="color:var(--ink-muted);margin-right:6px;">口味</span>${esc((p.foodPrefs || []).join('、') || '暂无')}</div>
+              <div><span style="color:var(--ink-muted);margin-right:6px;">兴趣</span>${esc((p.interests || []).join('、') || '暂无')}</div>
+              <div><span style="color:var(--danger);margin-right:6px;">忌讳</span><span style="color:var(--danger);">${esc((p.taboos || []).join('、') || '无')}</span></div>
             </div>
 
             <div style="padding-top:12px;border-top:1px dashed var(--hairline-strong);">
-              <span class="field-label">记下她提过的小事（${pendingCount} 条待回访）</span>
-              <input type="text" id="hook-content-${esc(p.id)}" class="paper-input" placeholder="例如：周六要去拔智齿 / 想买新耳机" style="margin-bottom:8px;">
+              <span class="field-label">备忘小事（${pendingCount}）</span>
+              <textarea id="hook-content-${esc(p.id)}" rows="1" class="paper-textarea auto-grow" placeholder="她提过的小事" style="margin-bottom:8px;"></textarea>
               <div class="inline-row" style="margin-bottom:10px;">
-                <input type="text" id="hook-hint-${esc(p.id)}" class="paper-input" placeholder="什么时候提起合适（选填）">
+                <input type="text" id="hook-hint-${esc(p.id)}" class="paper-input" placeholder="回访时机（选填）">
                 <button type="button" class="outline-btn" data-add-hook="${esc(p.id)}">记下</button>
               </div>
               ${
                 hooks.length === 0
-                  ? '<div style="font-size:13px;color:var(--ink-muted);padding:6px 0;">暂无记录</div>'
+                  ? ''
                   : hooks
                       .map(
                         (h) => `
                   <div class="hook-item ${h.status === 'used' ? 'used' : ''}">
-                    <button type="button" class="hook-check" data-toggle-hook="${esc(h.id)}" data-hook-profile="${esc(p.id)}" aria-label="标记状态">
+                    <button type="button" class="hook-check" data-toggle-hook="${esc(h.id)}" data-hook-profile="${esc(p.id)}" aria-label="切换状态">
                       <span class="hook-box">${h.status === 'used' ? '✓' : ''}</span>
                     </button>
                     <div style="flex:1;min-width:0;">
                       <div class="hook-text" style="font-size:14px;">${esc(h.content)}</div>
-                      ${h.triggerHint ? `<div style="font-size:12px;color:var(--ink-muted);">时机：${esc(h.triggerHint)}</div>` : ''}
+                      ${h.triggerHint ? `<div style="font-size:12px;color:var(--ink-muted);">${esc(h.triggerHint)}</div>` : ''}
                     </div>
                     <button type="button" class="ghost-btn danger" data-del-hook="${esc(h.id)}" data-hook-profile="${esc(p.id)}">删除</button>
                   </div>`
@@ -561,18 +609,40 @@ function renderProfilesView() {
             </div>
 
             <div style="padding-top:12px;margin-top:8px;border-top:1px dashed var(--hairline-strong);">
-              <span class="field-label">聊后速记（自动抽取小事与口味）</span>
-              <textarea id="recap-notes-${esc(p.id)}" class="paper-textarea" rows="2" placeholder="贴两句今天聊到的内容，自动提炼记忆点..."></textarea>
+              <span class="field-label">聊后速记</span>
+              <textarea id="recap-notes-${esc(p.id)}" class="paper-textarea auto-grow" rows="2" placeholder="贴两句今天聊到的内容，自动提炼记忆点"></textarea>
               <div style="display:flex;justify-content:flex-end;margin-top:8px;">
-                <button type="button" class="primary-btn compact" data-extract-hooks="${esc(p.id)}">提炼记入档案</button>
+                <button type="button" class="primary-btn compact" data-extract-hooks="${esc(p.id)}">提炼入库</button>
               </div>
             </div>
+
+            ${
+              logs.length > 0
+                ? `<details class="changelog-details">
+                    <summary>近期变动（${logs.length}）</summary>
+                    <div class="changelog-list">
+                      ${logs
+                        .slice(0, 8)
+                        .map(
+                          (item) => `
+                        <div class="changelog-item">
+                          <span class="changelog-time">${esc(item.time)}</span>
+                          <span>${esc(item.text)}</span>
+                        </div>`
+                        )
+                        .join('')}
+                    </div>
+                  </details>`
+                : ''
+            }
           </div>`
             : ''
         }
       </div>`;
     })
     .join('');
+
+  initAutoGrow(container);
 
   container.querySelectorAll('[data-toggle-profile]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -587,6 +657,7 @@ function renderProfilesView() {
       state.activeProfileId = btn.getAttribute('data-activate-profile');
       saveState(state);
       renderAll();
+      refreshPartnerBoardAndWeather();
       showToast(`已切换为「${getActiveProfile(state).name}」`);
     });
   });
@@ -604,9 +675,10 @@ function renderProfilesView() {
       state.profiles = state.profiles.filter((p) => p.id !== id);
       if (state.activeProfileId === id) state.activeProfileId = state.profiles[0].id;
       if (expandedProfileId === id) expandedProfileId = null;
+      markProfileMutated();
       saveState(state);
       renderAll();
-      showToast('已删除该档案');
+      showToast('已删除');
     });
   });
 
@@ -614,8 +686,10 @@ function renderProfilesView() {
     btn.addEventListener('click', () => {
       const target = state.profiles.find((p) => p.id === btn.getAttribute('data-stage-profile'));
       if (!target) return;
+      const before = { ...target };
       target.stage = btn.getAttribute('data-set-stage');
-      saveState(state);
+      const changes = diffPartnerProfile(before, target);
+      recordPartnerChange(target, changes);
       renderAll();
       showToast(`已调整为「${STAGE_LABELS[target.stage]}」`);
     });
@@ -629,7 +703,7 @@ function renderProfilesView() {
       const content = document.getElementById(`hook-content-${id}`)?.value?.trim() || '';
       const triggerHint = document.getElementById(`hook-hint-${id}`)?.value?.trim() || '';
       if (!content) {
-        showToast('请先写下她提过的小事');
+        showToast('请先写下小事');
         return;
       }
       target.hooks = target.hooks || [];
@@ -640,9 +714,9 @@ function renderProfilesView() {
         status: 'pending',
         createdAt: new Date().toISOString(),
       });
-      saveState(state);
+      recordPartnerChange(target, [`新增备忘小事：${content}`]);
       renderAll();
-      showToast('已记入备忘小事');
+      showToast('已记下');
     });
   });
 
@@ -654,7 +728,12 @@ function renderProfilesView() {
       const h = target?.hooks?.find((item) => item.id === hid);
       if (h) {
         h.status = h.status === 'used' ? 'pending' : 'used';
-        saveState(state);
+        if (h.status === 'used') {
+          recordPartnerChange(target, [`已回访小事：${h.content}`]);
+        } else {
+          markProfileMutated();
+          saveState(state);
+        }
         renderAll();
       }
     });
@@ -667,6 +746,7 @@ function renderProfilesView() {
       const target = state.profiles.find((p) => p.id === pid);
       if (!target) return;
       target.hooks = (target.hooks || []).filter((item) => item.id !== hid);
+      markProfileMutated();
       saveState(state);
       renderAll();
     });
@@ -695,46 +775,46 @@ function openProfileEditorSheet(profileOrNull) {
   openSheet(isNew ? '记下新对象' : `编辑「${target.name}」`, (body) => {
     body.innerHTML = `
       <div>
-        <label class="field-label" for="ep-name">称呼 / 昵称</label>
+        <label class="field-label" for="ep-name">称呼</label>
         <input id="ep-name" class="paper-input" value="${esc(target.name)}" placeholder="例如：小满">
       </div>
       <div class="inline-row">
-        <div style="flex:1;">
-          <label class="field-label" for="ep-city">所在城市</label>
+        <div style="flex:1;min-width:0;">
+          <label class="field-label" for="ep-city">所在市</label>
           <input id="ep-city" class="paper-input" value="${esc(target.city)}" placeholder="赣州">
         </div>
-        <div style="flex:1;">
-          <label class="field-label" for="ep-district">区域 / 商圈</label>
+        <div style="flex:1;min-width:0;">
+          <label class="field-label" for="ep-district">区县</label>
           <input id="ep-district" class="paper-input" value="${esc(target.district)}" placeholder="章贡区">
         </div>
       </div>
       <div>
-        <label class="field-label" for="ep-occ">职业与作息</label>
-        <input id="ep-occ" class="paper-input" value="${esc(target.occupation)}" placeholder="例如：老师，周末双休">
+        <label class="field-label" for="ep-occ">职业作息</label>
+        <textarea id="ep-occ" rows="1" class="paper-textarea auto-grow" placeholder="例如：老师，周末双休">${esc(target.occupation)}</textarea>
       </div>
       <div>
-        <label class="field-label" for="ep-food">口味喜好与忌口（逗号分隔）</label>
-        <input id="ep-food" class="paper-input" value="${esc((target.foodPrefs || []).join(', '))}" placeholder="例如：不吃香菜, 微辣, 热拿铁">
+        <label class="field-label" for="ep-food">口味偏好</label>
+        <textarea id="ep-food" rows="1" class="paper-textarea auto-grow" placeholder="逗号分隔">${esc((target.foodPrefs || []).join(', '))}</textarea>
       </div>
       <div>
-        <label class="field-label" for="ep-interests">兴趣爱好（逗号分隔）</label>
-        <input id="ep-interests" class="paper-input" value="${esc((target.interests || []).join(', '))}" placeholder="例如：看展, 小猫, 散步">
+        <label class="field-label" for="ep-interests">兴趣爱好</label>
+        <textarea id="ep-interests" rows="1" class="paper-textarea auto-grow" placeholder="逗号分隔">${esc((target.interests || []).join(', '))}</textarea>
       </div>
       <div>
-        <label class="field-label" for="ep-taboos">绝对忌讳（逗号分隔）</label>
-        <input id="ep-taboos" class="paper-input" value="${esc((target.taboos || []).join(', '))}" placeholder="例如：别提年龄催婚, 不聊前任">
+        <label class="field-label" for="ep-taboos">忌讳雷区</label>
+        <textarea id="ep-taboos" rows="1" class="paper-textarea auto-grow" placeholder="逗号分隔">${esc((target.taboos || []).join(', '))}</textarea>
       </div>
       <div>
         <label class="field-label" for="ep-notes">备注</label>
-        <textarea id="ep-notes" class="paper-textarea" rows="2">${esc(target.notes)}</textarea>
+        <textarea id="ep-notes" class="paper-textarea auto-grow" rows="2">${esc(target.notes)}</textarea>
       </div>
-      <button type="button" class="primary-btn" id="btn-save-profile-sheet">保存档案</button>
+      <button type="button" class="primary-btn" id="btn-save-profile-sheet">保存</button>
     `;
 
-    document.getElementById('btn-save-profile-sheet').addEventListener('click', () => {
+    document.getElementById('btn-save-profile-sheet').addEventListener('click', async () => {
       const name = document.getElementById('ep-name').value.trim();
       if (!name) {
-        showToast('请填写对方称呼');
+        showToast('请填写称呼');
         return;
       }
       const splitList = (val) =>
@@ -743,16 +823,24 @@ function openProfileEditorSheet(profileOrNull) {
           .map((s) => s.trim())
           .filter(Boolean);
 
-      const cityName = document.getElementById('ep-city').value.trim().replace(/市$/, '') || state.myProfile.city;
-      const matchedCity = CHINA_PRESET_CITIES.find((c) => c.name === cityName);
+      const cityName = normalizeCityName(document.getElementById('ep-city').value || state.myProfile.city || '赣州');
+      let coords = resolveCityCoords(cityName);
+      if (!coords && cityName !== normalizeCityName(target.city)) {
+        try {
+          const geo = await geocodeCity(cityName);
+          if (geo[0]) coords = { lat: geo[0].lat, lon: geo[0].lon };
+        } catch {
+          // Keep fallback
+        }
+      }
 
       const updated = {
         ...target,
         name,
         city: cityName,
         district: document.getElementById('ep-district').value.trim(),
-        lat: matchedCity ? matchedCity.lat : target.lat || state.myProfile.lat,
-        lon: matchedCity ? matchedCity.lon : target.lon || state.myProfile.lon,
+        lat: coords ? coords.lat : target.lat || state.myProfile.lat,
+        lon: coords ? coords.lon : target.lon || state.myProfile.lon,
         occupation: document.getElementById('ep-occ').value.trim(),
         foodPrefs: splitList(document.getElementById('ep-food').value),
         interests: splitList(document.getElementById('ep-interests').value),
@@ -760,31 +848,46 @@ function openProfileEditorSheet(profileOrNull) {
         notes: document.getElementById('ep-notes').value.trim(),
       };
 
+      const cityChanged = normalizeCityName(target.city) !== cityName;
+
       if (isNew) {
         updated.id = generateId('prof');
         updated.stage = 'icebreak';
         updated.hooks = [];
+        updated.changeLog = [];
+        recordPartnerChange(updated, [`新建对象档案（${cityName}）`]);
         state.profiles.unshift(updated);
         state.activeProfileId = updated.id;
         expandedProfileId = updated.id;
       } else {
+        const changes = diffPartnerProfile(target, updated);
         const idx = state.profiles.findIndex((p) => p.id === target.id);
         if (idx !== -1) state.profiles[idx] = updated;
+        if (changes.length > 0) recordPartnerChange(updated, changes);
       }
+
       saveState(state);
       closeSheet();
       renderAll();
-      showToast('档案已保存');
+      if (cityChanged || isNew) {
+        refreshPartnerBoardAndWeather();
+      }
+      showToast('已保存');
     });
   });
 }
 
-/* ------------------ 同城视图（天气 + 抖音本地热点 + 去处） ------------------ */
-function openCityPickerSheet() {
-  openSheet('选择所在城市', (body) => {
+/* ------------------ 同城视图（双城位置 + 对象市榜） ------------------ */
+function openCityPickerSheet(role = 'me') {
+  const partner = getActiveProfile(state);
+  const currentCity = role === 'partner' ? normalizeCityName(partner.city || state.myProfile.city) : normalizeCityName(state.myProfile.city);
+  const currentDistrict = role === 'partner' ? partner.district || '' : state.myProfile.district || '';
+  const sheetTitle = role === 'partner' ? `设置${partner.name}所在市` : '设置我的所在地';
+
+  openSheet(sheetTitle, (body) => {
     body.innerHTML = `
       <div>
-        <label class="field-label" for="sheet-city-search-input">搜索城市名</label>
+        <label class="field-label" for="sheet-city-search-input">搜索市名</label>
         <div class="inline-row">
           <input type="text" id="sheet-city-search-input" class="paper-input" placeholder="如：赣州、南昌、杭州、深圳">
           <button type="button" class="outline-btn" id="btn-sheet-search-city">搜索</button>
@@ -793,12 +896,12 @@ function openCityPickerSheet() {
       </div>
 
       <div>
-        <span class="field-label">常用城市快速切换</span>
+        <span class="field-label">常用城市</span>
         <div class="chip-flow">
-          ${CHINA_PRESET_CITIES.slice(0, 16)
+          ${CHINA_PRESET_CITIES.slice(0, 18)
             .map(
               (c) => `
-            <button type="button" class="ink-chip ${state.myProfile.city === c.name ? 'active' : ''}" data-pick-city="${esc(c.name)}">
+            <button type="button" class="ink-chip ${currentCity === c.name ? 'active' : ''}" data-pick-city="${esc(c.name)}">
               ${esc(c.name)}
             </button>`
             )
@@ -807,9 +910,9 @@ function openCityPickerSheet() {
       </div>
 
       <div>
-        <label class="field-label" for="sheet-district-input">常驻区县 / 商圈补充</label>
+        <label class="field-label" for="sheet-district-input">区县补充</label>
         <div class="inline-row">
-          <input type="text" id="sheet-district-input" class="paper-input" value="${esc(state.myProfile.district || '')}" placeholder="如：章贡区、开发区">
+          <input type="text" id="sheet-district-input" class="paper-input" value="${esc(currentDistrict)}" placeholder="如：章贡区、西湖区">
           <button type="button" class="outline-btn" id="btn-sheet-save-district">保存</button>
         </div>
       </div>
@@ -820,7 +923,7 @@ function openCityPickerSheet() {
         const picked = CHINA_PRESET_CITIES.find((c) => c.name === btn.getAttribute('data-pick-city'));
         if (picked) {
           closeSheet();
-          applySelectedCity(picked, true);
+          applyCityForRole(role, picked, true);
         }
       });
     });
@@ -830,7 +933,7 @@ function openCityPickerSheet() {
       const resBox = document.getElementById('sheet-city-results');
       const results = await geocodeCity(q);
       if (results.length === 0) {
-        resBox.innerHTML = '<div style="font-size:13px;color:var(--ink-muted);">未找到匹配城市，请换个名称试试</div>';
+        resBox.innerHTML = '<div style="font-size:13px;color:var(--ink-muted);">未找到匹配城市</div>';
         resBox.classList.remove('hidden');
         return;
       }
@@ -848,77 +951,87 @@ function openCityPickerSheet() {
         b.addEventListener('click', () => {
           const picked = results[Number(b.getAttribute('data-city-idx'))];
           closeSheet();
-          applySelectedCity(picked, true);
+          applyCityForRole(role, picked, true);
         });
       });
     });
 
     document.getElementById('btn-sheet-save-district').addEventListener('click', () => {
-      state.myProfile.district = document.getElementById('sheet-district-input').value.trim();
+      const nextDist = document.getElementById('sheet-district-input').value.trim();
+      if (role === 'partner') {
+        const before = { ...partner };
+        partner.district = nextDist;
+        recordPartnerChange(partner, diffPartnerProfile(before, partner));
+      } else {
+        const before = { ...state.myProfile };
+        state.myProfile.district = nextDist;
+        recordMyChange(diffMyProfile(before, state.myProfile));
+      }
       saveState(state);
       closeSheet();
       renderAll();
-      showToast('区域信息已更新');
+      showToast('已保存');
     });
   });
 }
 
 function renderLocalView() {
-  const city = state.myProfile.city || '赣州';
-  const district = state.myProfile.district || '';
-  document.getElementById('local-city-heading').textContent = [city, district].filter(Boolean).join(' · ');
-
+  const partner = getActiveProfile(state);
+  const myCity = normalizeCityName(state.myProfile.city || '赣州');
+  const partnerCity = normalizeCityName(partner.city || myCity);
+  const isCrossCity = myCity !== partnerCity;
   const intel = state.localIntelCache;
-  const weatherHeadline = document.getElementById('local-weather-headline');
-  const weatherCard = document.getElementById('local-weather-card');
 
-  if (!intel || !intel.weather) {
-    weatherHeadline.textContent = '尚未拉取最新气象';
-    weatherCard.innerHTML = '<div style="font-size:13px;color:var(--ink-muted);">点击右上角「定位」或「刷新」即可获取温度与降水趋势。</div>';
+  // Dual-city display
+  document.getElementById('local-my-city').textContent = [myCity, state.myProfile.district].filter(Boolean).join(' · ');
+  document.getElementById('local-partner-label').textContent = `${partner.name}所在市`;
+  document.getElementById('local-partner-city').textContent = [partnerCity, partner.district].filter(Boolean).join(' · ');
+
+  const myW = intel?.myWeather;
+  const partnerW = isCrossCity ? intel?.partnerWeather : myW;
+
+  document.getElementById('local-my-weather').textContent = myW
+    ? `${myW.currentTemp}°C ${myW.currentDesc} · ${(myW.deltaSignals || [])[0] || ''}`
+    : '点刷新获取气象';
+
+  document.getElementById('local-partner-weather').textContent = !isCrossCity
+    ? '与我同城'
+    : partnerW
+      ? `${partnerW.currentTemp}°C ${partnerW.currentDesc} · ${(partnerW.deltaSignals || [])[0] || ''}`
+      : '点刷新获取气象';
+
+  const contrastEl = document.getElementById('local-weather-contrast');
+  const contrastText = buildWeatherContrast(myCity, myW, partnerCity, partnerW);
+  if (isCrossCity && contrastText) {
+    contrastEl.textContent = contrastText;
+    contrastEl.classList.remove('hidden');
   } else {
-    const w = intel.weather;
-    weatherHeadline.textContent = `当前 ${w.currentTemp}°C · ${w.currentDesc} · 体感 ${w.apparentTemp}°C`;
-    weatherCard.innerHTML = `
-      <div style="font-size:14px;font-weight:500;margin-bottom:8px;">${esc((w.deltaSignals || []).join('；'))}</div>
-      <div class="chip-flow">
-        ${(w.forecastDays || [])
-          .map(
-            (d) => `<span class="hot-badge tabular-nums" style="padding:4px 8px;font-size:12px;">${esc(d.date.slice(5))} ${esc(d.text)} ${d.min}~${d.max}°C</span>`
-          )
-          .join('')}
-      </div>`;
+    contrastEl.classList.add('hidden');
   }
 
-  // Douyin Local + National Hotspots
-  document.getElementById('douyin-search-city-name').textContent = city;
-  document.getElementById('link-open-douyin-city').href = buildDouyinSearchUrl(`${city}本地热点`);
+  // Partner city billboard ONLY (no national leaderboard)
+  document.getElementById('city-board-heading').textContent = `${partnerCity}市榜`;
+  document.getElementById('douyin-search-city-name').textContent = partnerCity;
+  document.getElementById('link-open-douyin-city').href = buildDouyinSearchUrl(`${partnerCity}市榜`);
 
-  document.querySelectorAll('#douyin-scope-tabs .text-tab-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-hot-tab') === activeDouyinTab);
-  });
+  const timeTip = intel?.cityBoardUpdatedAt ? intel.cityBoardUpdatedAt.replace('T', ' ').slice(5, 16) : '';
+  document.getElementById('douyin-meta-line').textContent = timeTip;
 
-  const douyinMeta = document.getElementById('douyin-meta-line');
-  const timeTip = intel?.douyinUpdatedAt ? intel.douyinUpdatedAt.replace('T', ' ').slice(0, 16) : '初始快照';
-  douyinMeta.textContent = `${intel?.douyinSource || '抖音热榜'} · ${timeTip}`;
-
-  const localItems = intel?.douyinLocal || [];
-  const nationalItems = intel?.douyinNational || [];
-  const displayList = activeDouyinTab === 'local' ? localItems : nationalItems;
+  const boardItems = intel?.cityBoardCity === partnerCity ? intel.cityBoardItems || [] : [];
   const pinnedList = intel?.pinnedHotspots || [];
   const hotContainer = document.getElementById('douyin-hot-list');
 
-  if (displayList.length === 0) {
+  if (boardItems.length === 0) {
     hotContainer.innerHTML = `
-      <div style="padding:14px 0;font-size:13px;color:var(--ink-muted);line-height:1.6;">
-        当前全站榜单中暂未出现「${esc(city)}」关键词热词。可点上方「全站」浏览全国热议，或点下方直接打开抖音搜「${esc(city)}本地热点」并贴入一条刚刷到的同城动态。
+      <div style="padding:10px 0;font-size:13px;color:var(--ink-muted);">
+        暂未拉取到「${esc(partnerCity)}市榜」条目，可点刷新或去抖音查看后在下方记入。
       </div>`;
   } else {
-    hotContainer.innerHTML = displayList
-      .slice(0, 10)
+    hotContainer.innerHTML = boardItems
+      .slice(0, 8)
       .map((item, idx) => {
         const rank = String(idx + 1).padStart(2, '0');
         const isPinned = pinnedList.includes(item.title);
-        const isCity = item.tag === '同城';
         return `
         <div class="hot-list-row">
           <span class="hot-rank-num ${idx < 3 ? 'top' : ''}">${rank}</span>
@@ -926,11 +1039,6 @@ function renderLocalView() {
             <a class="hot-row-title" href="${esc(item.url || buildDouyinSearchUrl(item.title))}" target="_blank" rel="noopener noreferrer">
               ${esc(item.title)}
             </a>
-            <div class="hot-row-meta">
-              ${item.tag ? `<span class="hot-badge ${isCity ? 'city' : 'accent'}">${esc(item.tag)}</span>` : ''}
-              ${item.hotValue ? `<span class="tabular-nums">${esc(item.hotValue)}</span>` : ''}
-              ${item.source ? `<span>${esc(item.source)}</span>` : ''}
-            </div>
           </div>
           <div class="hot-row-actions">
             <button type="button" class="mini-pill-btn ${isPinned ? 'selected' : ''}" data-pin-hotspot="${esc(item.title)}">${isPinned ? '已选' : '选用'}</button>
@@ -956,41 +1064,40 @@ function renderLocalView() {
     hotContainer.querySelectorAll('[data-chat-hotspot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const title = btn.getAttribute('data-chat-hotspot');
-        document.getElementById('tree-topic-input').value = `在抖音刷到「${title}」，自然分享给${getActiveProfile(state).name}聊聊看法`;
+        const inp = document.getElementById('tree-topic-input');
+        inp.value = `刷抖音${partnerCity}榜看到「${title}」，自然聊两句`;
+        autoResizeTextarea(inp);
         switchTab('view-tree');
-        handleGenerateTree(`抖音热梗：${title}`, `用“昨晚刷抖音看到”的轻松微信口吻自然切入，不要像新闻播报`);
+        handleGenerateTree(`${partnerCity}市榜：${title}`, `用“刷抖音${partnerCity}榜看到”的日常口吻自然切入`);
       });
     });
   }
 
-  // Custom noted Douyin hotspots
+  // Custom noted hotspots for partnerCity
+  const cityCustom = intel?.customHotspotsByCity?.[partnerCity] || [];
   const customHotEl = document.getElementById('custom-hotspot-chips');
-  customHotEl.innerHTML = (intel?.customHotspots || [])
-    .map(
-      (txt, idx) => `
-    <button type="button" class="ink-chip active" data-del-custom-hot="${idx}">${esc(txt)} ×</button>`
-    )
+  customHotEl.innerHTML = cityCustom
+    .map((txt, idx) => `<button type="button" class="ink-chip active" data-del-custom-hot="${idx}">${esc(txt)} ×</button>`)
     .join('');
   customHotEl.querySelectorAll('[data-del-custom-hot]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-del-custom-hot'));
-      state.localIntelCache.customHotspots.splice(idx, 1);
+      state.localIntelCache.customHotspotsByCity[partnerCity].splice(idx, 1);
       saveState(state);
       renderLocalView();
-      renderDailyHeaderContext();
     });
   });
 
-  // Nearby real OSM places
+  // Nearby real OSM places (partner city)
+  document.getElementById('local-places-heading').textContent = `${partnerCity}去处与私藏`;
   const placesEl = document.getElementById('local-places-body');
-  if (intel?.places && intel.places.length > 0) {
+  if (intel?.partnerPlaces && intel.partnerPlaces.length > 0) {
     placesEl.innerHTML = `
-      <div style="font-size:12px;color:var(--ink-muted);margin-bottom:8px;">${esc(intel.placesSource || '周边地点')}</div>
       <div class="chip-flow">
-        ${intel.places.slice(0, 8).map((pl) => `<span class="hot-badge" style="padding:4px 8px;font-size:12px;">${esc(pl.name)} · ${esc(pl.category)}</span>`).join('')}
+        ${intel.partnerPlaces.slice(0, 8).map((pl) => `<span class="hot-badge" style="padding:4px 8px;font-size:12px;">${esc(pl.name)} · ${esc(pl.category)}</span>`).join('')}
       </div>`;
   } else {
-    placesEl.innerHTML = '<div style="font-size:13px;color:var(--ink-muted);">点上方「刷新」可加载附近真实餐厅、咖啡馆与公园。</div>';
+    placesEl.innerHTML = '<div style="font-size:13px;color:var(--ink-muted);">点刷新加载周边真实地点</div>';
   }
 
   // Saved spots
@@ -1000,31 +1107,31 @@ function renderLocalView() {
     .join('');
   spotsEl.querySelectorAll('[data-del-spot]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const before = { ...state.myProfile, savedSpots: [...(state.myProfile.savedSpots || [])] };
       const idx = Number(btn.getAttribute('data-del-spot'));
       state.myProfile.savedSpots.splice(idx, 1);
+      recordMyChange(diffMyProfile(before, state.myProfile));
       saveState(state);
       renderLocalView();
     });
   });
 }
 
-/* ------------------ 独立设置与本机 API Key 抽屉 ------------------ */
+/* ------------------ 设置抽屉 ------------------ */
 function openSettingsSheet() {
-  openSheet('本机连接与个人设置', (body) => {
+  openSheet('设置', (body) => {
     const providerCfg = getProviderConfig(state.settings.provider);
+    const myLogs = state.myProfile.changeLog || [];
+
     body.innerHTML = `
       <div class="settings-group">
-        <div style="font-weight:600;font-size:15px;">大模型 API Key（仅存本机浏览器）</div>
-        <div style="font-size:12px;color:var(--ink-secondary);line-height:1.5;">
-          零第三方服务器托管。你在手机上输入的密钥只保存在本机 localStorage，不会上传至 GitHub。
-        </div>
+        <div style="font-weight:600;font-size:15px;">本机模型连接</div>
 
         <div>
-          <label class="field-label" for="set-provider">接口服务商</label>
+          <label class="field-label" for="set-provider">服务商</label>
           <select id="set-provider" class="paper-select">
             ${LLM_PROVIDERS.map((p) => `<option value="${esc(p.id)}" ${p.id === state.settings.provider ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
           </select>
-          <div id="set-provider-note" style="font-size:12px;color:var(--ink-muted);margin-top:4px;">${esc(providerCfg.note)}</div>
         </div>
 
         <div>
@@ -1036,60 +1143,79 @@ function openSettingsSheet() {
         </div>
 
         <div>
-          <label class="field-label" for="set-model">模型名称</label>
+          <label class="field-label" for="set-model">模型</label>
           <input type="text" id="set-model" class="paper-input" value="${esc(state.settings.model || providerCfg.defaultModel)}" placeholder="deepseek-chat">
-          <div class="chip-flow" id="set-model-presets" style="margin-top:8px;">
-            ${providerCfg.models.map((m) => `<button type="button" class="ink-chip ${state.settings.model === m ? 'active' : ''}" data-preset-model="${esc(m)}">${esc(m)}</button>`).join('')}
-          </div>
+          <div class="chip-flow" id="set-model-presets" style="margin-top:8px;"></div>
         </div>
 
         <div>
-          <label class="field-label" for="set-api-base">接口地址（API Base URL）</label>
-          <input type="url" id="set-api-base" class="paper-input" value="${esc(state.settings.apiBaseUrl || providerCfg.defaultBaseUrl)}" placeholder="https://api.deepseek.com/chat/completions">
+          <label class="field-label" for="set-api-base">接口地址</label>
+          <textarea id="set-api-base" rows="1" class="paper-textarea auto-grow" placeholder="https://api.deepseek.com/chat/completions">${esc(state.settings.apiBaseUrl || providerCfg.defaultBaseUrl)}</textarea>
         </div>
 
-        <button type="button" class="primary-btn" id="btn-test-direct">测试本机直连</button>
+        <button type="button" class="primary-btn" id="btn-test-direct">测试直连</button>
         <div class="settings-diag hidden" id="set-diag-box"></div>
       </div>
 
       <div class="settings-group">
-        <div style="font-weight:600;font-size:15px;">我的个人简介</div>
-        <div>
-          <label class="field-label" for="set-my-occ">职业与日常状态</label>
-          <input type="text" id="set-my-occ" class="paper-input" value="${esc(state.myProfile.occupation || '')}" placeholder="例如：工程与技术工作，作息规律">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-weight:600;font-size:15px;">我的资料</span>
+          <button type="button" class="ghost-btn accent" id="btn-settings-my-city">${esc(state.myProfile.city || '赣州')} · 换城市</button>
         </div>
         <div>
-          <label class="field-label" for="set-my-hobbies">我的真实兴趣（逗号分隔）</label>
-          <input type="text" id="set-my-hobbies" class="paper-input" value="${esc((state.myProfile.hobbies || []).join(', '))}" placeholder="例如：寻味小吃, 羽毛球, 散步">
+          <label class="field-label" for="set-my-occ">日常状态</label>
+          <textarea id="set-my-occ" rows="1" class="paper-textarea auto-grow">${esc(state.myProfile.occupation || '')}</textarea>
+        </div>
+        <div>
+          <label class="field-label" for="set-my-hobbies">我的兴趣</label>
+          <textarea id="set-my-hobbies" rows="1" class="paper-textarea auto-grow">${esc((state.myProfile.hobbies || []).join(', '))}</textarea>
         </div>
         <div>
           <label class="field-label" for="set-my-vibe">沟通气质</label>
-          <input type="text" id="set-my-vibe" class="paper-input" value="${esc(state.myProfile.vibe || '')}" placeholder="例如：真诚松弛、不油腻">
+          <textarea id="set-my-vibe" rows="1" class="paper-textarea auto-grow">${esc(state.myProfile.vibe || '')}</textarea>
         </div>
+        ${
+          myLogs.length > 0
+            ? `<details class="changelog-details">
+                <summary>我的变动记录（${myLogs.length}）</summary>
+                <div class="changelog-list">
+                  ${myLogs
+                    .slice(0, 6)
+                    .map(
+                      (item) => `
+                    <div class="changelog-item">
+                      <span class="changelog-time">${esc(item.time)}</span>
+                      <span>${esc(item.text)}</span>
+                    </div>`
+                    )
+                    .join('')}
+                </div>
+              </details>`
+            : ''
+        }
       </div>
 
       <div class="settings-group">
-        <div style="font-weight:600;font-size:15px;">外观与本机备份</div>
-        <div>
-          <span class="field-label">纸墨外观</span>
-          <div class="text-tab-row" id="set-theme-tabs">
-            <button type="button" class="text-tab-btn ${state.settings.theme === 'system' ? 'active' : ''}" data-set-theme="system">跟随系统</button>
-            <button type="button" class="text-tab-btn ${state.settings.theme === 'light' ? 'active' : ''}" data-set-theme="light">素宣浅色</button>
-            <button type="button" class="text-tab-btn ${state.settings.theme === 'dark' ? 'active' : ''}" data-set-theme="dark">炭墨深色</button>
-          </div>
+        <div style="font-weight:600;font-size:15px;">外观与备份</div>
+        <div class="text-tab-row" id="set-theme-tabs">
+          <button type="button" class="text-tab-btn ${state.settings.theme === 'system' ? 'active' : ''}" data-set-theme="system">跟随系统</button>
+          <button type="button" class="text-tab-btn ${state.settings.theme === 'light' ? 'active' : ''}" data-set-theme="light">素宣浅色</button>
+          <button type="button" class="text-tab-btn ${state.settings.theme === 'dark' ? 'active' : ''}" data-set-theme="dark">炭墨深色</button>
         </div>
         <div class="inline-row" style="flex-wrap:wrap;">
-          <button type="button" class="outline-btn" id="btn-export-backup" style="flex:1;">导出 JSON 备份</button>
+          <button type="button" class="outline-btn" id="btn-export-backup" style="flex:1;">导出备份</button>
           <label class="outline-btn" for="input-import-backup" style="flex:1;cursor:pointer;">
-            导入恢复备份
+            导入备份
             <input type="file" id="input-import-backup" accept=".json,application/json" class="hidden">
           </label>
         </div>
-        <button type="button" class="ghost-btn danger" id="btn-reset-demo" style="align-self:flex-start;">恢复初始示例档案</button>
+        <button type="button" class="ghost-btn danger" id="btn-reset-demo" style="align-self:flex-start;">恢复初始示例</button>
       </div>
     `;
 
-    const syncInputs = () => {
+    initAutoGrow(body);
+
+    const syncSettings = () => {
       state.settings.provider = document.getElementById('set-provider').value;
       state.settings.apiKey = document.getElementById('set-api-key').value.trim();
       state.settings.model = document.getElementById('set-model').value.trim() || 'deepseek-chat';
@@ -1107,7 +1233,7 @@ function openSettingsSheet() {
         btn.addEventListener('click', () => {
           const m = btn.getAttribute('data-preset-model');
           document.getElementById('set-model').value = m;
-          syncInputs();
+          syncSettings();
           renderModelPresets(cfg);
         });
       });
@@ -1118,9 +1244,10 @@ function openSettingsSheet() {
       state.settings.provider = cfg.id;
       state.settings.apiBaseUrl = cfg.defaultBaseUrl;
       state.settings.model = cfg.defaultModel;
-      document.getElementById('set-api-base').value = cfg.defaultBaseUrl;
+      const baseTa = document.getElementById('set-api-base');
+      baseTa.value = cfg.defaultBaseUrl;
+      autoResizeTextarea(baseTa);
       document.getElementById('set-model').value = cfg.defaultModel;
-      document.getElementById('set-provider-note').textContent = cfg.note;
       saveState(state);
       updateApiStatusUI();
       renderModelPresets(cfg);
@@ -1130,8 +1257,8 @@ function openSettingsSheet() {
 
     ['set-api-key', 'set-model', 'set-api-base'].forEach((id) => {
       const el = document.getElementById(id);
-      el.addEventListener('input', syncInputs);
-      el.addEventListener('change', syncInputs);
+      el.addEventListener('input', syncSettings);
+      el.addEventListener('change', syncSettings);
     });
 
     document.getElementById('btn-toggle-key-vis').addEventListener('click', (e) => {
@@ -1142,39 +1269,48 @@ function openSettingsSheet() {
     });
 
     document.getElementById('btn-test-direct').addEventListener('click', async () => {
-      syncInputs();
+      syncSettings();
       const btn = document.getElementById('btn-test-direct');
       const diag = document.getElementById('set-diag-box');
       btn.disabled = true;
-      btn.textContent = '正在直连测试...';
+      btn.textContent = '测试中...';
       diag.className = 'settings-diag hidden';
       try {
         const res = await testConnection(state.settings);
         diag.className = 'settings-diag ok';
-        diag.textContent = `直连成功（${res.latencyMs}ms），模型回复：${res.reply}`;
+        diag.textContent = `连接正常（${res.latencyMs}ms）：${res.reply}`;
       } catch (err) {
         diag.className = 'settings-diag err';
         diag.textContent = err.message || '直连失败';
       } finally {
         btn.disabled = false;
-        btn.textContent = '测试本机直连';
+        btn.textContent = '测试直连';
       }
     });
 
-    document.getElementById('set-my-occ').addEventListener('change', (e) => {
-      state.myProfile.occupation = e.target.value.trim();
-      saveState(state);
-    });
-    document.getElementById('set-my-hobbies').addEventListener('change', (e) => {
-      state.myProfile.hobbies = e.target.value
+    document.getElementById('btn-settings-my-city').addEventListener('click', () => openCityPickerSheet('me'));
+
+    const commitMyProfileFields = () => {
+      const before = { ...state.myProfile, hobbies: [...(state.myProfile.hobbies || [])] };
+      const occ = document.getElementById('set-my-occ').value.trim();
+      const hobbies = document.getElementById('set-my-hobbies').value
         .split(/[,，、]/)
         .map((s) => s.trim())
         .filter(Boolean);
-      saveState(state);
-    });
-    document.getElementById('set-my-vibe').addEventListener('change', (e) => {
-      state.myProfile.vibe = e.target.value.trim();
-      saveState(state);
+      const vibe = document.getElementById('set-my-vibe').value.trim();
+      state.myProfile.occupation = occ;
+      state.myProfile.hobbies = hobbies;
+      state.myProfile.vibe = vibe;
+      const changes = diffMyProfile(before, state.myProfile);
+      if (changes.length > 0) {
+        recordMyChange(changes);
+      } else {
+        saveState(state);
+      }
+    };
+
+    ['set-my-occ', 'set-my-hobbies', 'set-my-vibe'].forEach((id) => {
+      document.getElementById(id).addEventListener('change', commitMyProfileFields);
     });
 
     body.querySelectorAll('[data-set-theme]').forEach((btn) => {
@@ -1190,7 +1326,7 @@ function openSettingsSheet() {
 
     document.getElementById('btn-export-backup').addEventListener('click', () => {
       exportBackupJSON(state);
-      showToast('已导出 JSON 备份文件');
+      showToast('已导出备份');
     });
 
     document.getElementById('input-import-backup').addEventListener('change', async (e) => {
@@ -1204,33 +1340,52 @@ function openSettingsSheet() {
         renderAll();
         showToast('备份已恢复');
       } catch (err) {
-        showToast(err.message || '备份文件格式有误');
+        showToast(err.message || '备份格式有误');
       } finally {
         e.target.value = '';
       }
     });
 
     document.getElementById('btn-reset-demo').addEventListener('click', () => {
-      if (!window.confirm('确定恢复初始演示档案？（你在手机上已填写的 API Key 将会保留）')) return;
+      if (!window.confirm('确定恢复初始示例？（已填的 API Key 会保留）')) return;
       const keepSettings = { ...state.settings };
       state = createDefaultState();
       state.settings = keepSettings;
       saveState(state);
       closeSheet();
       renderAll();
-      showToast('已恢复初始示例档案');
+      showToast('已恢复');
     });
   });
 }
 
 /* ------------------ 异步业务操作 ------------------ */
-async function applySelectedCity(cityObj, manual = true) {
-  state.myProfile.city = cityObj.name;
+async function applyCityForRole(role, cityObj, manual = true) {
+  const cleanName = normalizeCityName(cityObj.name);
+  if (role === 'partner') {
+    const partner = getActiveProfile(state);
+    const before = { ...partner };
+    partner.city = cleanName;
+    if (cityObj.district !== undefined) partner.district = cityObj.district || '';
+    partner.lat = cityObj.lat;
+    partner.lon = cityObj.lon;
+    const changes = diffPartnerProfile(before, partner);
+    recordPartnerChange(partner, changes);
+    saveState(state);
+    renderAll();
+    await handleRefreshIntel({ skipAutoLocate: true });
+    showToast(`${partner.name}所在市已改为 ${cleanName}`);
+    return;
+  }
+
+  const before = { ...state.myProfile };
+  state.myProfile.city = cleanName;
   if (cityObj.province) state.myProfile.province = cityObj.province;
   if (cityObj.district !== undefined) state.myProfile.district = cityObj.district || '';
   state.myProfile.lat = cityObj.lat;
   state.myProfile.lon = cityObj.lon;
   state.myProfile.cityManuallyPicked = manual;
+  recordMyChange(diffMyProfile(before, state.myProfile));
   saveState(state);
   renderAll();
   await handleRefreshIntel({ skipAutoLocate: true });
@@ -1240,67 +1395,97 @@ async function handleLocateAndRefresh() {
   const icon = document.getElementById('icon-refresh-intel');
   icon?.classList.add('spin');
   try {
-    showToast('正在定位当前城市...');
+    showToast('定位中...');
     const loc = await locateCurrentDevice();
-    state.myProfile.city = loc.city;
+    const before = { ...state.myProfile };
+    state.myProfile.city = normalizeCityName(loc.city);
     state.myProfile.province = loc.province || state.myProfile.province;
     state.myProfile.district = loc.district || '';
     state.myProfile.lat = loc.lat;
     state.myProfile.lon = loc.lon;
     state.myProfile.cityManuallyPicked = false;
+    recordMyChange(diffMyProfile(before, state.myProfile));
     saveState(state);
     renderAll();
-    await handleRefreshIntel({ skipAutoLocate: true, locationSource: loc.source });
+    await handleRefreshIntel({ skipAutoLocate: true });
+    showToast(`已定位到 ${state.myProfile.city}`);
   } catch (err) {
-    showToast(err.message || '定位失败，请手动选城市', 3200);
+    showToast(err.message || '定位失败', 3200);
     icon?.classList.remove('spin');
   }
 }
 
+async function refreshPartnerBoardAndWeather() {
+  const partner = getActiveProfile(state);
+  const partnerCity = normalizeCityName(partner.city || state.myProfile.city || '赣州');
+  try {
+    const board = await fetchCityBillboard(partnerCity);
+    state.localIntelCache.cityBoardUpdatedAt = board.updatedAt;
+    state.localIntelCache.cityBoardSource = board.source;
+    state.localIntelCache.cityBoardCity = partnerCity;
+    state.localIntelCache.cityBoardItems = board.items;
+    saveState(state);
+    renderDailyHeaderContext();
+    renderLocalView();
+  } catch {
+    // Ignore silently
+  }
+
+  if (partnerCity !== normalizeCityName(state.myProfile.city)) {
+    const coords = partner.lat && partner.lon ? { lat: partner.lat, lon: partner.lon } : resolveCityCoords(partnerCity);
+    if (coords) {
+      try {
+        const w = await fetchLocalWeatherDelta(coords.lat, coords.lon);
+        state.localIntelCache.partnerWeather = w;
+        state.localIntelCache.partnerWeatherCityKey = `${partnerCity}_${coords.lat}_${coords.lon}`;
+        saveState(state);
+        renderDailyHeaderContext();
+        renderLocalView();
+      } catch {
+        // Ignore silently
+      }
+    }
+  }
+}
+
 async function handleRefreshIntel(options = {}) {
-  const { skipAutoLocate = true, locationSource = '', silent = false } = options;
+  const { silent = false } = options;
   const icon = document.getElementById('icon-refresh-intel');
   icon?.classList.add('spin');
   try {
-    if (!skipAutoLocate && !state.myProfile.cityManuallyPicked) {
-      try {
-        const loc = await locateCurrentDevice();
-        if (loc?.city) {
-          state.myProfile.city = loc.city;
-          state.myProfile.province = loc.province || state.myProfile.province;
-          state.myProfile.district = loc.district || '';
-          state.myProfile.lat = loc.lat;
-          state.myProfile.lon = loc.lon;
-          saveState(state);
-        }
-      } catch {
-        // Keep current city silently
-      }
-    }
+    const partner = getActiveProfile(state);
+    const myCity = normalizeCityName(state.myProfile.city || '赣州');
+    const partnerCity = normalizeCityName(partner.city || myCity);
+    const partnerPreset = resolveCityCoords(partnerCity);
 
-    const cityObj = {
-      city: state.myProfile.city || '赣州',
-      province: state.myProfile.province || '江西',
+    const myLoc = {
+      city: myCity,
       lat: state.myProfile.lat || 25.8318,
       lon: state.myProfile.lon || 114.9336,
     };
-    const fresh = await refreshFullLocalIntel(cityObj);
+    const partnerLoc = {
+      city: partnerCity,
+      lat: partner.lat || partnerPreset?.lat || myLoc.lat,
+      lon: partner.lon || partnerPreset?.lon || myLoc.lon,
+    };
+
+    const fresh = await refreshFullLocalIntel({ myLoc, partnerLoc });
     state.localIntelCache = {
       ...state.localIntelCache,
       ...fresh,
-      // Keep cached hotspots if offline fetch returned empty
-      douyinLocal: fresh.douyinLocal.length > 0 ? fresh.douyinLocal : state.localIntelCache.douyinLocal || [],
-      douyinNational: fresh.douyinNational.length > 0 ? fresh.douyinNational : state.localIntelCache.douyinNational || [],
+      cityBoardItems:
+        fresh.cityBoardItems.length > 0
+          ? fresh.cityBoardItems
+          : state.localIntelCache.cityBoardCity === partnerCity
+            ? state.localIntelCache.cityBoardItems || []
+            : [],
       pinnedHotspots: state.localIntelCache.pinnedHotspots || [],
-      customHotspots: state.localIntelCache.customHotspots || [],
+      customHotspotsByCity: state.localIntelCache.customHotspotsByCity || {},
     };
     saveState(state);
     renderDailyHeaderContext();
     renderLocalView();
-    if (!silent) {
-      const note = locationSource ? `（${locationSource}）` : '';
-      showToast(`${cityObj.city} 天气与抖音热点已更新${note}`);
-    }
+    if (!silent) showToast('已刷新');
   } catch (err) {
     if (!silent) showToast(err.message || '刷新失败');
   } finally {
@@ -1316,7 +1501,7 @@ async function handleGenerateDaily() {
   const customContext = document.getElementById('daily-custom-context').value.trim();
 
   btn.disabled = true;
-  btn.querySelector('span').textContent = '正在结合近况与抖音同城构思...';
+  btn.querySelector('span:last-child').textContent = '构思中...';
 
   try {
     let topics;
@@ -1332,7 +1517,7 @@ async function handleGenerateDaily() {
       });
       const res = await callLLM({ messages, settings: state.settings, temperature: 0.85, maxTokens: 2000 });
       topics = Array.isArray(res.topics) ? res.topics : [];
-      if (topics.length === 0) throw new Error('模型返回结果为空，请重试');
+      if (topics.length === 0) throw new Error('模型返回空列表，请重试');
     } else {
       topics = buildDemoDailyTopics({
         myProfile: state.myProfile,
@@ -1340,11 +1525,12 @@ async function handleGenerateDaily() {
         localIntel: state.localIntelCache,
         scope,
       });
-      showToast('未填 API Key：当前展示示例灵感，点右上角设置可填 DeepSeek Key');
+      showToast('未填 Key，当前为示例开场');
     }
 
     state.dailyTopics = {
       updatedAt: new Date().toISOString(),
+      generatedAtProfileVersion: Number(state.profileVersion) || 1,
       scope,
       tone,
       items: topics,
@@ -1355,7 +1541,7 @@ async function handleGenerateDaily() {
     showToast(err.message || '生成失败', 3800);
   } finally {
     btn.disabled = false;
-    btn.querySelector('span').textContent = '写 5 个今日开场';
+    btn.querySelector('span:last-child').textContent = '写 5 个开场';
   }
 }
 
@@ -1363,12 +1549,12 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
   const input = document.getElementById('tree-topic-input');
   const topicTitle = explicitTitle || input.value.trim();
   if (!topicTitle) {
-    showToast('请先输入一句想聊的话题');
+    showToast('请先输入话题');
     return;
   }
   const btn = document.getElementById('btn-generate-tree');
   btn.disabled = true;
-  btn.textContent = '正在推演...';
+  btn.textContent = '推演中...';
 
   try {
     const partner = getActiveProfile(state);
@@ -1385,8 +1571,8 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
       });
       tree = await callLLM({ messages, settings: state.settings, temperature: 0.8, maxTokens: 2200 });
     } else {
-      tree = buildDemoTopicTree({ topicTitle });
-      showToast('未填 API Key：当前展示示例接话手稿');
+      tree = buildDemoTopicTree({ topicTitle, myProfile: state.myProfile, partner });
+      showToast('未填 Key，当前为示例推演');
     }
 
     const session = {
@@ -1405,7 +1591,7 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
     showToast(err.message || '推演失败', 3800);
   } finally {
     btn.disabled = false;
-    btn.textContent = '推演接话手稿';
+    btn.textContent = '推演接话';
   }
 }
 
@@ -1414,22 +1600,29 @@ async function handleExtractHooks(profileId, triggerBtn) {
   const ta = document.getElementById(`recap-notes-${partner.id}`);
   const notes = ta ? ta.value.trim() : '';
   if (!notes) {
-    showToast('请先输入今天的聊天简短记录');
+    showToast('请先输入聊天记录');
     return;
   }
   if (!hasApiKey()) {
-    showToast('请先点右上角设置输入 API Key', 3000);
+    showToast('请先在设置中填写 API Key', 3000);
     return;
   }
   if (triggerBtn) {
     triggerBtn.disabled = true;
-    triggerBtn.textContent = '整理中...';
+    triggerBtn.textContent = '提炼中...';
   }
   try {
+    const before = {
+      ...partner,
+      interests: [...(partner.interests || [])],
+      foodPrefs: [...(partner.foodPrefs || [])],
+      taboos: [...(partner.taboos || [])],
+    };
     const messages = buildExtractHooksPrompt({ partner, chatNotes: notes });
     const res = await callLLM({ messages, settings: state.settings, temperature: 0.4, maxTokens: 1000 });
 
     let addedCount = 0;
+    const hookChanges = [];
     partner.hooks = partner.hooks || [];
     for (const h of res.hooks || []) {
       if (h.content) {
@@ -1440,6 +1633,7 @@ async function handleExtractHooks(profileId, triggerBtn) {
           status: 'pending',
           createdAt: new Date().toISOString(),
         });
+        hookChanges.push(`提炼小事：${h.content}`);
         addedCount++;
       }
     }
@@ -1448,21 +1642,27 @@ async function handleExtractHooks(profileId, triggerBtn) {
     partner.foodPrefs = mergeUnique(partner.foodPrefs, res.newFoodPrefs);
     partner.taboos = mergeUnique(partner.taboos, res.newTaboos);
 
-    if (ta) ta.value = '';
+    const fieldChanges = diffPartnerProfile(before, partner);
+    recordPartnerChange(partner, [...hookChanges, ...fieldChanges]);
+
+    if (ta) {
+      ta.value = '';
+      autoResizeTextarea(ta);
+    }
     saveState(state);
     renderAll();
-    showToast(`已记入 ${addedCount} 条小事。${res.summaryTip || ''}`, 3500);
+    showToast(`已入库 ${addedCount} 条。${res.summaryTip || ''}`, 3500);
   } catch (err) {
     showToast(err.message || '提炼失败', 3400);
   } finally {
     if (triggerBtn) {
       triggerBtn.disabled = false;
-      triggerBtn.textContent = '提炼记入档案';
+      triggerBtn.textContent = '提炼入库';
     }
   }
 }
 
-/* ------------------ 导航与事件绑定 ------------------ */
+/* ------------------ 导航与初始化 ------------------ */
 function switchTab(tabId) {
   document.querySelectorAll('.view-pane').forEach((sec) => {
     sec.classList.toggle('active', sec.id === tabId);
@@ -1470,6 +1670,7 @@ function switchTab(tabId) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
   });
+  initAutoGrow(document.getElementById(tabId) || document);
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -1496,6 +1697,7 @@ function renderAll() {
   renderTreeStage();
   renderProfilesView();
   renderLocalView();
+  initAutoGrow(document);
 }
 
 function bindEvents() {
@@ -1508,7 +1710,7 @@ function bindEvents() {
   document.getElementById('btn-daily-weather-jump').addEventListener('click', () => switchTab('view-local'));
 
   document.getElementById('btn-nav-partner').addEventListener('click', () => {
-    openSheet('切换对话对象', (body) => {
+    openSheet('切换对象', (body) => {
       body.innerHTML = `
         <div class="settings-group" style="padding:4px 12px;gap:0;">
           ${state.profiles
@@ -1516,14 +1718,14 @@ function bindEvents() {
               (p) => `
             <div class="history-row" style="padding:4px 0;">
               <button type="button" class="history-row-btn" data-choose-p="${esc(p.id)}">
-                <span>${esc(p.name)}（${esc(p.city || '')} · ${esc(STAGE_LABELS[p.stage] || '')}）</span>
+                <span>${esc(p.name)}（${esc(normalizeCityName(p.city || ''))} · ${esc(STAGE_LABELS[p.stage] || '')}）</span>
                 <span style="color:var(--accent);">${p.id === state.activeProfileId ? '当前' : ''}</span>
               </button>
             </div>`
             )
             .join('')}
         </div>
-        <button type="button" class="outline-btn" id="btn-sheet-new-partner">+ 记下新对象</button>
+        <button type="button" class="outline-btn" id="btn-sheet-new-partner">+ 新对象</button>
       `;
       body.querySelectorAll('[data-choose-p]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -1531,6 +1733,7 @@ function bindEvents() {
           saveState(state);
           closeSheet();
           renderAll();
+          refreshPartnerBoardAndWeather();
         });
       });
       document.getElementById('btn-sheet-new-partner').addEventListener('click', () => openProfileEditorSheet(null));
@@ -1542,13 +1745,13 @@ function bindEvents() {
     if (e.target.id === 'sheet-backdrop') closeSheet();
   });
 
-  // Preferences toggle
   const prefsBtn = document.getElementById('btn-toggle-prefs');
   const prefsBody = document.getElementById('daily-prefs-body');
   prefsBtn.addEventListener('click', () => {
     const isHidden = prefsBody.classList.toggle('hidden');
     prefsBtn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
     document.getElementById('prefs-chevron').style.transform = isHidden ? 'none' : 'rotate(180deg)';
+    if (!isHidden) initAutoGrow(prefsBody);
   });
 
   document.querySelectorAll('#scope-tabs .text-tab-btn').forEach((btn) => {
@@ -1586,82 +1789,49 @@ function bindEvents() {
   document.getElementById('btn-new-profile').addEventListener('click', () => openProfileEditorSheet(null));
 
   document.getElementById('btn-gps-locate').addEventListener('click', handleLocateAndRefresh);
-  document.getElementById('btn-open-city-picker').addEventListener('click', openCityPickerSheet);
-  document.getElementById('btn-refresh-intel').addEventListener('click', () => handleRefreshIntel({ skipAutoLocate: true }));
-
-  document.querySelectorAll('#douyin-scope-tabs .text-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeDouyinTab = btn.getAttribute('data-hot-tab');
-      renderLocalView();
-    });
-  });
+  document.getElementById('btn-pick-my-city').addEventListener('click', () => openCityPickerSheet('me'));
+  document.getElementById('btn-pick-partner-city').addEventListener('click', () => openCityPickerSheet('partner'));
+  document.getElementById('btn-refresh-intel').addEventListener('click', () => handleRefreshIntel());
 
   document.getElementById('btn-add-custom-hotspot').addEventListener('click', () => {
     const inp = document.getElementById('custom-hotspot-input');
     const cleaned = cleanPastedDouyinText(inp.value);
     if (!cleaned) {
-      showToast('请先贴入刚刷到的抖音同城热词');
+      showToast('请先输入热词');
       return;
     }
-    state.localIntelCache.customHotspots = state.localIntelCache.customHotspots || [];
-    if (!state.localIntelCache.customHotspots.includes(cleaned)) {
-      state.localIntelCache.customHotspots.unshift(cleaned);
-    }
+    const partnerCity = normalizeCityName(getActiveProfile(state).city || state.myProfile.city || '赣州');
+    state.localIntelCache.customHotspotsByCity = state.localIntelCache.customHotspotsByCity || {};
+    const list = state.localIntelCache.customHotspotsByCity[partnerCity] || [];
+    if (!list.includes(cleaned)) list.unshift(cleaned);
+    state.localIntelCache.customHotspotsByCity[partnerCity] = list;
     inp.value = '';
+    autoResizeTextarea(inp);
     saveState(state);
     renderLocalView();
-    renderDailyHeaderContext();
-    showToast('已记入本城抖音热点，生成开场时会优先参考');
+    showToast(`已记入${partnerCity}市榜`);
   });
 
   document.getElementById('btn-add-custom-spot').addEventListener('click', () => {
     const inp = document.getElementById('custom-spot-input');
     const val = inp.value.trim();
     if (!val) return;
+    const before = { ...state.myProfile, savedSpots: [...(state.myProfile.savedSpots || [])] };
     state.myProfile.savedSpots = state.myProfile.savedSpots || [];
     if (!state.myProfile.savedSpots.includes(val)) {
       state.myProfile.savedSpots.unshift(val);
+      recordMyChange(diffMyProfile(before, state.myProfile));
     }
     inp.value = '';
+    autoResizeTextarea(inp);
     saveState(state);
     renderLocalView();
-    showToast('已加入私藏去处');
+    showToast('已添加');
   });
 }
 
 async function silentBootstrapIntel() {
-  const city = state.myProfile.city || '赣州';
-  const province = state.myProfile.province || '江西';
-  // Always load latest static Douyin hotspots silently on launch
-  try {
-    const douyin = await fetchDouyinLocalHotspots(city, province);
-    if (douyin.localItems.length > 0 || douyin.nationalItems.length > 0) {
-      state.localIntelCache.douyinUpdatedAt = douyin.updatedAt;
-      state.localIntelCache.douyinSource = douyin.source;
-      state.localIntelCache.douyinLocal = douyin.localItems;
-      state.localIntelCache.douyinNational = douyin.nationalItems;
-      saveState(state);
-      renderDailyHeaderContext();
-      renderLocalView();
-    }
-  } catch {
-    // Ignore silently
-  }
-
-  // Load weather silently if never fetched or stale (> 1 hour)
-  const updatedMs = state.localIntelCache.updatedAt ? Date.parse(state.localIntelCache.updatedAt) : 0;
-  if (!state.localIntelCache.weather || Date.now() - updatedMs > 3600000) {
-    try {
-      const w = await fetchLocalWeatherDelta(state.myProfile.lat || 25.8318, state.myProfile.lon || 114.9336);
-      state.localIntelCache.weather = w;
-      state.localIntelCache.updatedAt = new Date().toISOString();
-      saveState(state);
-      renderDailyHeaderContext();
-      renderLocalView();
-    } catch {
-      // Ignore silently
-    }
-  }
+  await handleRefreshIntel({ silent: true });
 }
 
 function registerSW() {
