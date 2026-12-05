@@ -26,18 +26,29 @@
 
 ---
 
-## 零泄露上线部署指南（推荐 Vercel + GitHub）
+## 零泄露上线部署指南
 
-1. 在 GitHub 创建一个新仓库，将本项目推送到 `main` 分支（`.gitignore` 已屏蔽 `.env.local`）。
-2. 登录 [Vercel](https://vercel.com)（用 GitHub 账号免费登录）→ **Add New Project** → 导入你的仓库。
-3. 在 Vercel 项目的 **Settings → Environment Variables** 中添加：
+### 方案一：Cloudflare Pages 一站式部署（推荐，免风控）
+
+项目已内置 `functions/api/proxy.js` 与 `_headers`，导入 GitHub 仓库即可同时托管静态 PWA 与 `/api/proxy` 安全代理：
+
+1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com) → **Workers & Pages → Create → Pages → Connect to Git** → 选择你的仓库。
+2. 构建设置保持全空（Framework preset：`None`，Build command：留空，Build output directory：`/` 或留空）。
+3. 展开 **Environment variables (advanced)** 添加环境变量：
    - `DEEPSEEK_API_KEY`：你的 DeepSeek 密钥（`sk-...`）
    - `APP_ACCESS_CODE`：设置一个只有你自己知道的访问口令（强烈推荐，防止他人刷额度）
    - `DEFAULT_MODEL`：`deepseek-chat`
    - `AMAP_WEB_KEY`：（选填）高德 Web 服务 Key
+4. 点击 **Save and Deploy**，部署完成后即可获得 `https://xxx.pages.dev` 专属 HTTPS 网址。
+
+### 方案二：Vercel + GitHub 部署
+
+1. 在 GitHub 创建一个新仓库，将本项目推送到 `main` 分支（`.gitignore` 已屏蔽 `.env.local`）。
+2. 登录 [Vercel](https://vercel.com) → **Add New Project** → 导入你的仓库。
+3. 在 Vercel 项目的 **Settings → Environment Variables** 中添加上述相同环境变量（`DEEPSEEK_API_KEY`、`APP_ACCESS_CODE`、`DEFAULT_MODEL`、`AMAP_WEB_KEY`）。
 4. 点击 **Deploy**，几秒钟后获得专属 HTTPS 网址。
 
-> 若仅使用 **GitHub Pages**（仓库已内置 `.github/workflows/deploy-pages.yml` 自动部署），可将 `worker/cloudflare-worker.js` 部署到免费的 Cloudflare Workers 并配置上述 Secrets，再在手机端「本地雷达 → 连接模式」选择 Cloudflare Worker 即可。
+> 若仅使用 **GitHub Pages**（可通过仓库 `.github/workflows/deploy-pages.yml` 手动触发部署），可将 `worker/cloudflare-worker.js` 部署到免费的 Cloudflare Workers 并配置上述 Secrets，再在手机端「本地雷达 → 连接模式」选择 Cloudflare Worker 即可。
 
 ---
 
