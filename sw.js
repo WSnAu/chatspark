@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chatspark-shell-v2.0.0';
+const CACHE_NAME = 'chatspark-shell-v2.2.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,6 +13,12 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
+
+function fetchWithTimeout(request, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -40,16 +46,36 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for static App Shell so GitHub Pages / Vercel updates take effect quickly
+  // Cache-First + Stale-While-Revalidate so poor-signal / offline launches open instantly
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request))
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      let cached = await cache.match(event.request);
+      if (!cached && event.request.mode === 'navigate') {
+        cached = (await cache.match('./index.html')) || (await cache.match('./'));
+      }
+
+      const networkRefresh = fetchWithTimeout(event.request, 6000)
+        .then((response) => {
+          if (response && response.status === 200) {
+            cache.put(event.request, response.clone());
+          }
+          return response;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        event.waitUntil(networkRefresh);
+        return cached;
+      }
+
+      const fresh = await networkRefresh;
+      if (fresh) return fresh;
+
+      if (event.request.mode === 'navigate') {
+        return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
+      }
+      return Response.error();
+    })()
   );
 });

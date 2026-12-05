@@ -35,6 +35,7 @@ export function createDefaultState() {
       hobbies: ['探店美食', '羽毛球', '城市散步', '看电影'],
       vibe: '真诚松弛、不油腻、带一点冷幽默',
       defaultTone: 'warm',
+      cityManuallyPicked: false,
       savedSpots: ['青芝坞安静小馆', '西湖边午后咖啡'],
     },
     settings: {

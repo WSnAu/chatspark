@@ -1,4 +1,4 @@
-// 语桥 ChatSpark — 地区实时情报雷达（天气变化、真实本地餐厅 POI、同城新闻）
+// 语桥 ChatSpark — 地区实时情报雷达（自动定位、代理天气、真实本地餐厅 POI、娱乐热榜）
 
 export const CHINA_PRESET_CITIES = [
   { name: '北京', district: '朝阳区', lat: 39.9042, lon: 116.4074 },
@@ -53,6 +53,40 @@ export function describeWmoCode(code) {
   return WMO_TEXT[code] || '多云微风';
 }
 
+function getProxyEndpoint(settings = {}) {
+  if (settings.connectionMode === 'worker' && settings.proxyUrl) {
+    return settings.proxyUrl.replace(/\/+$/, '');
+  }
+  if (settings.connectionMode !== 'direct') {
+    return '/api/proxy';
+  }
+  return '';
+}
+
+function buildProxyHeaders(settings = {}) {
+  const headers = {};
+  if (settings.accessCode) headers['X-Access-Code'] = settings.accessCode;
+  if (settings.amapKey) headers['X-Amap-Key'] = settings.amapKey;
+  return headers;
+}
+
+function findNearestPresetCity(lat, lon) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const c of CHINA_PRESET_CITIES) {
+    const d = (c.lat - lat) ** 2 + (c.lon - lon) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  // ~1.5 deg (~150km) threshold
+  if (best && bestDist < 2.25) {
+    return { city: best.name, district: '' };
+  }
+  return null;
+}
+
 export async function geocodeCity(query) {
   const clean = (query || '').trim();
   if (!clean) return [];
@@ -97,56 +131,160 @@ export async function geocodeCity(query) {
   }
 }
 
-export function locateCurrentDevice() {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('当前浏览器不支持 GPS 定位，请手动搜索城市'));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(4));
-        const lon = Number(pos.coords.longitude.toFixed(4));
-        let city = '当前位置';
-        let district = '';
-        try {
-          const revUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&accept-language=zh-CN`;
-          const res = await fetch(revUrl, { signal: AbortSignal.timeout(6000) });
-          if (res.ok) {
-            const data = await res.json();
-            const addr = data.address || {};
-            city = (addr.city || addr.town || addr.state || '当前位置').replace(/市$/, '');
-            district = addr.suburb || addr.district || addr.county || '';
-          }
-        } catch {
-          // Graceful fallback to coordinates only
-        }
-        resolve({ city, district, lat, lon });
-      },
-      (err) => {
-        reject(new Error(err.code === 1 ? '未授权定位权限，可直接在下方搜索城市' : '定位超时，请手动搜索城市'));
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
-    );
-  });
-}
+async function resolveCoordsToCity(lat, lon, settings = {}) {
+  const endpoint = getProxyEndpoint(settings);
+  const headers = buildProxyHeaders(settings);
 
-export async function fetchLocalWeatherDelta(lat, lon) {
-  const baseQuery = `latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=4`;
-  let data = null;
+  if (endpoint) {
+    try {
+      const res = await fetch(`${endpoint}?action=regeo&lat=${lat}&lon=${lon}`, {
+        headers,
+        signal: AbortSignal.timeout(6500),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.city) {
+          return {
+            city: data.city,
+            district: data.district || '',
+            lat,
+            lon,
+            method: 'gps',
+            source: data.source || 'GPS 定位',
+          };
+        }
+      }
+    } catch {
+      // Fall through to browser direct BigDataCloud
+    }
+  }
 
   try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}&models=cma_grapes_global`, {
-      signal: AbortSignal.timeout(8000),
-    });
+    const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh`;
+    const res = await fetch(bdcUrl, { signal: AbortSignal.timeout(5500) });
     if (res.ok) {
-      const json = await res.json();
-      if (json && json.current && json.daily && Array.isArray(json.daily.temperature_2m_max)) {
-        data = json;
+      const data = await res.json();
+      const city = String(data.city || data.principalSubdivision || '').replace(/市$/, '').trim();
+      const district = String(data.locality || '').trim();
+      if (city) {
+        return { city, district, lat, lon, method: 'gps', source: 'GPS 定位' };
       }
     }
   } catch {
-    // Fallback below
+    // Fall through to nearest preset city
+  }
+
+  const nearest = findNearestPresetCity(lat, lon);
+  return {
+    city: nearest ? nearest.city : '当前位置',
+    district: nearest ? nearest.district : '',
+    lat,
+    lon,
+    method: 'gps',
+    source: 'GPS 坐标',
+  };
+}
+
+async function fallbackIpLocate(settings = {}) {
+  const endpoint = getProxyEndpoint(settings);
+  if (!endpoint) return null;
+  try {
+    const res = await fetch(`${endpoint}?action=ipgeo`, {
+      headers: buildProxyHeaders(settings),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.city && Number.isFinite(Number(data.lat)) && Number.isFinite(Number(data.lon))) {
+      return {
+        city: data.city,
+        district: data.district || '',
+        lat: Number(data.lat),
+        lon: Number(data.lon),
+        method: 'ip',
+        source: data.source || '网络 IP 定位',
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+export async function locateCurrentDevice(settings = {}) {
+  const gpsResult = await new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve({ ok: false, reason: 'unsupported' });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          ok: true,
+          lat: Number(pos.coords.latitude.toFixed(4)),
+          lon: Number(pos.coords.longitude.toFixed(4)),
+        });
+      },
+      (err) => {
+        resolve({ ok: false, reason: err.code === 1 ? 'denied' : 'timeout' });
+      },
+      { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 }
+    );
+  });
+
+  if (gpsResult.ok) {
+    return resolveCoordsToCity(gpsResult.lat, gpsResult.lon, settings);
+  }
+
+  const ipLoc = await fallbackIpLocate(settings);
+  if (ipLoc) {
+    return ipLoc;
+  }
+
+  if (gpsResult.reason === 'denied') {
+    throw new Error('未授权定位权限，请在手机设置中允许定位或点「切换城市」');
+  }
+  throw new Error('自动定位失败，请点「切换城市」手动选择所在城市');
+}
+
+export async function fetchLocalWeatherDelta(lat, lon, settings = {}) {
+  const endpoint = getProxyEndpoint(settings);
+  const baseQuery = `latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=4`;
+  let data = null;
+
+  // 1. Prefer server-side proxy so mainland China users don't get blocked on Open-Meteo
+  if (endpoint) {
+    try {
+      const res = await fetch(`${endpoint}?action=weather&lat=${lat}&lon=${lon}`, {
+        headers: buildProxyHeaders(settings),
+        signal: AbortSignal.timeout(8500),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.current && json.daily && Array.isArray(json.daily.temperature_2m_max)) {
+          data = json;
+        }
+      }
+    } catch {
+      // Fall through to direct Open-Meteo
+    }
+  }
+
+  // 2. Direct fallback
+  if (!data) {
+    try {
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}&models=cma_grapes_global`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.current && json.daily && Array.isArray(json.daily.temperature_2m_max)) {
+          data = json;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
   }
 
   if (!data) {
@@ -173,17 +311,17 @@ export async function fetchLocalWeatherDelta(lat, lon) {
 
   const deltaSignals = [];
   if (diffMax <= -4) {
-    deltaSignals.push(`明天明显降温 ${Math.abs(diffMax)}°C（最高 ${tomorrowMax}°C），很适合自然提醒添衣`);
+    deltaSignals.push(`明天降温 ${Math.abs(diffMax)}°C（最高 ${tomorrowMax}°C），适合提醒添衣`);
   } else if (diffMax >= 4) {
-    deltaSignals.push(`明天明显回暖 +${diffMax}°C（最高 ${tomorrowMax}°C），适合聊换季/出门走走`);
+    deltaSignals.push(`明天回暖 +${diffMax}°C（最高 ${tomorrowMax}°C），适合聊出门走走`);
   }
   if (tomorrowRain >= 50) {
-    deltaSignals.push(`明天降水概率 ${tomorrowRain}%（${describeWmoCode(codes[1])}），可顺手关照带伞或聊室内去处`);
+    deltaSignals.push(`明天降水概率 ${tomorrowRain}%（${describeWmoCode(codes[1])}），可顺手提醒带伞`);
   } else if ((codes[1] === 0 || codes[1] === 1) && tomorrowMax >= 16 && tomorrowMax <= 28) {
-    deltaSignals.push(`明天${describeWmoCode(codes[1])} ${tomorrowMin}~${tomorrowMax}°C，体感舒适适合户外散步或探店`);
+    deltaSignals.push(`明天${describeWmoCode(codes[1])} ${tomorrowMin}~${tomorrowMax}°C，体感舒适宜散步探店`);
   }
   if (deltaSignals.length === 0) {
-    deltaSignals.push(`今明气温平稳（${tomorrowMin}~${tomorrowMax}°C，${describeWmoCode(codes[1])}），天气温和宜闲聊`);
+    deltaSignals.push(`今明气温平稳（${tomorrowMin}~${tomorrowMax}°C，${describeWmoCode(codes[1])}）`);
   }
 
   const forecastDays = dates.map((d, i) => ({
@@ -204,25 +342,13 @@ export async function fetchLocalWeatherDelta(lat, lon) {
   };
 }
 
-function getProxyEndpoint(settings) {
-  if (settings.connectionMode === 'worker' && settings.proxyUrl) {
-    return settings.proxyUrl.replace(/\/+$/, '');
-  }
-  if (settings.connectionMode === 'same-origin') {
-    return '/api/proxy';
-  }
-  return '';
-}
-
 export async function fetchLocalPOIs(lat, lon, city, foodPrefs = [], settings = {}) {
   const endpoint = getProxyEndpoint(settings);
 
-  // 1. Optional Amap enhanced search via proxy (when server or client Amap key is provided)
+  // 1. Optional Amap enhanced search via proxy
   if (endpoint) {
     try {
-      const headers = {};
-      if (settings.accessCode) headers['X-Access-Code'] = settings.accessCode;
-      if (settings.amapKey) headers['X-Amap-Key'] = settings.amapKey;
+      const headers = buildProxyHeaders(settings);
       const kw = foodPrefs.length > 0 ? foodPrefs.slice(0, 2).join('|') : '美食|咖啡馆|展馆';
       const url = `${endpoint}?action=amap&lat=${lat}&lon=${lon}&city=${encodeURIComponent(city || '')}&keywords=${encodeURIComponent(kw)}`;
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(7000) });
@@ -301,7 +427,7 @@ export async function fetchLocalNews(city, settings = {}) {
 export async function refreshFullLocalIntel(cityObj, foodPrefs = [], settings = {}) {
   const { city, lat, lon } = cityObj;
   const [weatherRes, poiRes, newsRes] = await Promise.allSettled([
-    fetchLocalWeatherDelta(lat, lon),
+    fetchLocalWeatherDelta(lat, lon, settings),
     fetchLocalPOIs(lat, lon, city, foodPrefs, settings),
     fetchLocalNews(city, settings),
   ]);

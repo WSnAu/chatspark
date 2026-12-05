@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="./css/apple-design.css">
 </head>
 <body>
-  <!-- Sticky Liquid Glass Top Bar -->
+  <!-- Solid Top Bar (No Blur) -->
   <header class="top-nav" id="top-nav">
     <div class="top-nav-inner">
       <button type="button" class="nav-pill-btn" id="btn-nav-partner" aria-label="切换相亲对象">
@@ -29,7 +29,7 @@
 
       <div class="nav-compact-title" id="nav-compact-title">今日灵感</div>
 
-      <button type="button" class="icon-btn-44" id="btn-nav-settings" aria-label="打开本地与设置">
+      <button type="button" class="icon-btn-44" id="btn-nav-settings" aria-label="打开连接与设置">
         <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 15a3 3 0 100-6 3 3 0 000 6z" stroke="currentColor" stroke-width="1.8"/>
           <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.08a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.08a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -40,7 +40,7 @@
 
   <!-- Main Scroll Container -->
   <main class="app-main" id="app-main">
-    <!-- iOS Add to Home Screen Tip Banner (Shown only in iOS Safari non-standalone) -->
+    <!-- iOS Add to Home Screen Tip Banner -->
     <section class="ios-install-banner hidden" id="ios-install-banner" aria-label="添加到主屏幕引导">
       <div class="ios-install-content">
         <img src="./icons/apple-touch-icon.png" alt="语桥图标" class="ios-install-icon">
@@ -63,28 +63,11 @@
         <span class="status-badge" id="daily-api-badge">演示模式可用</span>
       </div>
 
-      <!-- Active Partner Overview Card -->
-      <div class="card partner-summary-card" id="daily-partner-card">
-        <div class="partner-summary-top">
-          <div class="partner-summary-main">
-            <div class="avatar-circle" id="daily-avatar">满</div>
-            <div>
-              <div class="partner-name-line">
-                <span class="headline" id="daily-partner-name">林小满</span>
-                <span class="stage-pill" id="daily-partner-stage">熟悉好感</span>
-              </div>
-              <div class="subhead text-secondary" id="daily-partner-meta">杭州·西湖区 · 设计师 · 2 个待回访细节</div>
-            </div>
-          </div>
-          <button type="button" class="ghost-btn-44" id="btn-switch-partner">切换</button>
-        </div>
-        <div class="taboo-strip hidden" id="daily-taboo-strip"></div>
-      </div>
-
-      <!-- Local Intel Summary Strip -->
-      <div class="card weather-radar-card" id="daily-intel-card">
-        <div class="intel-card-top">
-          <div class="intel-title-group">
+      <!-- Unified Top Row: Left Weather, Right Active Partner -->
+      <div class="daily-top-row">
+        <!-- Left: Weather Tile -->
+        <div class="card daily-weather-tile" id="daily-intel-card">
+          <div class="tile-micro-top">
             <span class="intel-city-pill" id="daily-intel-city">
               <svg class="sf-icon sf-icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 14s5-4.4 5-8a5 5 0 10-10 0c0 3.6 5 8 5 8z" stroke="currentColor" stroke-width="1.5"/>
@@ -92,60 +75,102 @@
               </svg>
               <span id="daily-city-label">杭州</span>
             </span>
-            <span class="headline tabular-nums" id="daily-weather-temp">--°C</span>
-            <span class="subhead text-secondary" id="daily-weather-desc">点击刷新获取本地实时天气与美食</span>
+            <div class="tile-micro-actions">
+              <button type="button" class="icon-btn-44 tile-icon-btn" id="btn-daily-locate" aria-label="定位当前位置" title="定位当前位置">
+                <svg class="sf-icon sf-icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="10" cy="10" r="6" stroke="currentColor" stroke-width="1.6"/>
+                  <circle cx="10" cy="10" r="2" fill="currentColor"/>
+                  <path d="M10 2v2M10 16v2M2 10h2M16 10h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </button>
+              <button type="button" class="icon-btn-44 tile-icon-btn" id="btn-refresh-intel" aria-label="刷新天气与情报" title="刷新天气与情报">
+                <svg class="sf-icon sf-icon-sm" id="icon-refresh-intel" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M21 12a9 9 0 11-2.64-6.36" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  <path d="M21 3v6h-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
           </div>
-          <button type="button" class="icon-btn-44" id="btn-refresh-intel" aria-label="刷新本地情报">
-            <svg class="sf-icon" id="icon-refresh-intel" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M21 12a9 9 0 11-2.64-6.36" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M21 3v6h-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <div class="tile-weather-main">
+            <span class="tile-temp tabular-nums" id="daily-weather-temp">--°C</span>
+            <span class="footnote text-secondary" id="daily-weather-desc">定位刷新中</span>
+          </div>
+          <div class="daily-weather-signal" id="daily-intel-signals"></div>
         </div>
-        <div class="intel-signals-row" id="daily-intel-signals"></div>
+
+        <!-- Right: Active Partner Tile -->
+        <div class="card daily-partner-tile" id="daily-partner-card">
+          <div class="tile-partner-top">
+            <div class="avatar-circle small" id="daily-avatar">满</div>
+            <div class="tile-partner-info">
+              <div class="partner-name-line">
+                <span class="headline" id="daily-partner-name">林小满</span>
+                <span class="stage-pill" id="daily-partner-stage">熟悉好感</span>
+              </div>
+            </div>
+            <button type="button" class="tile-switch-btn" id="btn-switch-partner">切换</button>
+          </div>
+          <div class="footnote text-secondary tile-partner-meta" id="daily-partner-meta">杭州·西湖区 · 设计师 · 2 个待回访</div>
+          <div class="taboo-strip compact hidden" id="daily-taboo-strip"></div>
+        </div>
       </div>
 
-      <!-- Topic Scope Segmented Control -->
-      <div class="control-block">
-        <div class="section-label">话题范围配比（本地 + 通用）</div>
-        <div class="segmented-control" id="scope-segmented" role="tablist" aria-label="话题范围">
-          <div class="segmented-thumb" id="scope-thumb"></div>
-          <button type="button" class="segmented-btn active" data-scope="mixed" role="tab" aria-selected="true">智能混合</button>
-          <button type="button" class="segmented-btn" data-scope="local" role="tab" aria-selected="false">聚焦本地</button>
-          <button type="button" class="segmented-btn" data-scope="universal" role="tab" aria-selected="false">跨地域通用</button>
-        </div>
-      </div>
-
-      <!-- Tone & Context Chips -->
-      <div class="card composer-card">
-        <div class="composer-group">
-          <div class="composer-label">表达语感</div>
-          <div class="chip-scroll" id="tone-chips">
-            <button type="button" class="pill-chip active" data-tone="warm">温和真诚</button>
-            <button type="button" class="pill-chip" data-tone="humorous">轻松幽默</button>
-            <button type="button" class="pill-chip" data-tone="artsy">松弛文艺</button>
-            <button type="button" class="pill-chip" data-tone="playful">微甜调侃</button>
+      <!-- Collapsible Preferences Dropdown -->
+      <div class="card daily-prefs-card">
+        <button type="button" class="daily-prefs-trigger" id="btn-toggle-daily-prefs" aria-expanded="false" aria-controls="daily-prefs-panel">
+          <div class="daily-prefs-trigger-text">
+            <span class="headline" style="font-size:15px;">话题设置</span>
+            <span class="footnote text-secondary" id="daily-prefs-summary">智能混合 · 温和真诚</span>
           </div>
-        </div>
+          <svg class="sf-icon sf-icon-sm prefs-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
 
-        <div class="composer-separator"></div>
+        <div class="daily-prefs-panel hidden" id="daily-prefs-panel">
+          <div class="composer-separator" style="margin-top:4px;"></div>
 
-        <div class="composer-group">
-          <div class="composer-label">当下情境（可多选）</div>
-          <div class="chip-wrap" id="mood-chips">
-            <button type="button" class="pill-chip" data-mood="刚下班放松">刚下班放松</button>
-            <button type="button" class="pill-chip" data-mood="周末临近">周末临近</button>
-            <button type="button" class="pill-chip" data-mood="刚吃到好吃的">刚吃到好吃的</button>
-            <button type="button" class="pill-chip" data-mood="顺势铺垫约见面">顺势铺垫约见面</button>
-            <button type="button" class="pill-chip" data-mood="几天没聊自然破冰">几天没聊破冰</button>
+          <div class="composer-group">
+            <div class="composer-label">话题范围配比（本地 + 通用）</div>
+            <div class="segmented-control" id="scope-segmented" role="tablist" aria-label="话题范围">
+              <div class="segmented-thumb" id="scope-thumb"></div>
+              <button type="button" class="segmented-btn active" data-scope="mixed" role="tab" aria-selected="true">智能混合</button>
+              <button type="button" class="segmented-btn" data-scope="local" role="tab" aria-selected="false">聚焦本地</button>
+              <button type="button" class="segmented-btn" data-scope="universal" role="tab" aria-selected="false">跨地域通用</button>
+            </div>
           </div>
-        </div>
 
-        <div class="composer-separator"></div>
+          <div class="composer-separator"></div>
 
-        <div class="composer-group">
-          <label class="composer-label" for="daily-custom-context">补充一句当前背景（选填）</label>
-          <input type="text" id="daily-custom-context" class="ios-input" placeholder="例如：她昨晚说加班很晚，或刚下过一场雨">
+          <div class="composer-group">
+            <div class="composer-label">表达语感</div>
+            <div class="chip-scroll" id="tone-chips">
+              <button type="button" class="pill-chip active" data-tone="warm">温和真诚</button>
+              <button type="button" class="pill-chip" data-tone="humorous">轻松幽默</button>
+              <button type="button" class="pill-chip" data-tone="artsy">松弛文艺</button>
+              <button type="button" class="pill-chip" data-tone="playful">微甜调侃</button>
+            </div>
+          </div>
+
+          <div class="composer-separator"></div>
+
+          <div class="composer-group">
+            <div class="composer-label">当下情境（可多选）</div>
+            <div class="chip-wrap" id="mood-chips">
+              <button type="button" class="pill-chip" data-mood="刚下班放松">刚下班放松</button>
+              <button type="button" class="pill-chip" data-mood="周末临近">周末临近</button>
+              <button type="button" class="pill-chip" data-mood="刚吃到好吃的">刚吃到好吃的</button>
+              <button type="button" class="pill-chip" data-mood="顺势铺垫约见面">顺势铺垫约见面</button>
+              <button type="button" class="pill-chip" data-mood="几天没聊自然破冰">几天没聊破冰</button>
+            </div>
+          </div>
+
+          <div class="composer-separator"></div>
+
+          <div class="composer-group">
+            <label class="composer-label" for="daily-custom-context">补充一句当前背景（选填）</label>
+            <input type="text" id="daily-custom-context" class="ios-input" placeholder="例如：她昨晚说加班很晚，或刚下过一场雨">
+          </div>
         </div>
       </div>
 
@@ -197,160 +222,156 @@
       <div class="inset-group" id="tree-history-list"></div>
     </section>
 
-    <!-- VIEW 3: 对象档案 -->
+    <!-- VIEW 3: 对象档案（手风琴列表） -->
     <section class="view-section" id="view-profiles" data-title="对象档案">
       <div class="page-header-row">
         <h1 class="large-title">对象档案</h1>
         <button type="button" class="ios-btn-tinted" id="btn-new-profile">+ 新建对象</button>
       </div>
-
-      <!-- Partner Selector Chips -->
-      <div class="chip-scroll profile-switcher-row" id="profiles-chip-row"></div>
-
-      <!-- Active Partner Profile Detail -->
-      <div id="profile-detail-container"></div>
+      <div id="profile-list-container"></div>
     </section>
 
-    <!-- VIEW 4: 本地雷达与设置 -->
-    <section class="view-section" id="view-radar" data-title="本地与设置">
+    <!-- VIEW 4: 本地雷达与设置（三段式子视图） -->
+    <section class="view-section" id="view-radar" data-title="本地雷达">
       <div class="page-header-row">
-        <h1 class="large-title">本地与设置</h1>
+        <h1 class="large-title">本地雷达</h1>
       </div>
 
-      <!-- Section 1: Region & Local Intel Radar -->
-      <div class="section-label-grouped">我的地区与实时情报雷达</div>
-      <div class="inset-group">
-        <div class="group-row">
-          <div class="row-label">当前地区</div>
-          <div class="row-value-wrap">
-            <span class="headline" id="settings-city-display">杭州 · 西湖区</span>
-            <button type="button" class="ios-btn-tinted small" id="btn-gps-locate">当前定位</button>
+      <div class="control-block">
+        <div class="segmented-control" id="radar-subtab-segmented" role="tablist" aria-label="雷达与设置分类">
+          <div class="segmented-thumb" id="radar-subtab-thumb"></div>
+          <button type="button" class="segmented-btn active" data-radar-tab="intel" role="tab" aria-selected="true">同城情报</button>
+          <button type="button" class="segmented-btn" data-radar-tab="persona" role="tab" aria-selected="false">我的画像</button>
+          <button type="button" class="segmented-btn" data-radar-tab="settings" role="tab" aria-selected="false">连接与数据</button>
+        </div>
+      </div>
+
+      <!-- Sub-panel 1: 同城情报 -->
+      <div class="radar-subpanel" id="radar-panel-intel">
+        <div class="card radar-hero-card" id="radar-weather-hero">
+          <div class="radar-hero-top">
+            <div>
+              <div class="headline" id="settings-city-display">杭州 · 西湖区</div>
+              <div class="footnote text-secondary" id="radar-hero-sub">点击定位或刷新获取最新气象</div>
+            </div>
+            <div class="radar-hero-actions">
+              <button type="button" class="ios-btn-tinted small" id="btn-gps-locate">定位</button>
+              <button type="button" class="ios-btn-secondary small" id="btn-radar-refresh-all">刷新</button>
+              <button type="button" class="ios-btn-secondary small" id="btn-open-city-picker">切换城市</button>
+            </div>
+          </div>
+          <div id="radar-weather-body"></div>
+        </div>
+
+        <div class="card" id="radar-hotlist-card"></div>
+
+        <div class="card" id="radar-places-card">
+          <div id="radar-places-body"></div>
+          <div class="composer-separator"></div>
+          <div class="composer-group">
+            <div class="composer-label">我的私藏好店（优先融入推荐，零编造）</div>
+            <div class="inline-search-row">
+              <input type="text" id="custom-spot-input" class="ios-input" placeholder="添加真实好店/去处（如：山海茶室）">
+              <button type="button" class="ios-btn-tinted small" id="btn-add-custom-spot">添加</button>
+            </div>
+            <div class="chip-wrap" id="custom-spots-list"></div>
           </div>
         </div>
-        <div class="group-row stack">
-          <label class="row-label" for="city-search-input">切换城市或常去商圈</label>
-          <div class="inline-search-row">
-            <input type="text" id="city-search-input" class="ios-input" placeholder="输入城市名（如：上海、成都、南山区）">
-            <button type="button" class="ios-btn-tinted small" id="btn-search-city">搜索</button>
+      </div>
+
+      <!-- Sub-panel 2: 我的画像 -->
+      <div class="radar-subpanel hidden" id="radar-panel-persona">
+        <div class="section-label-grouped">我的个人画像（让分享型话题更贴合你）</div>
+        <div class="inset-group">
+          <div class="group-row stack">
+            <label class="row-label" for="my-occupation-input">我的职业 / 日常状态</label>
+            <input type="text" id="my-occupation-input" class="ios-input" placeholder="例如：互联网产品/工程师，朝九晚六偶尔加班">
           </div>
-          <div class="city-search-results hidden" id="city-search-results"></div>
-          <div class="chip-scroll quick-cities" id="quick-city-chips"></div>
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="my-district-input">精细商圈补充（选填）</label>
-          <input type="text" id="my-district-input" class="ios-input" placeholder="如：西湖区、南山海岸城、朝阳区">
-        </div>
-      </div>
-
-      <!-- Live Radar Preview Card -->
-      <div class="section-header-row">
-        <h2 class="title-3">本地雷达实时预览</h2>
-        <button type="button" class="ghost-btn-44" id="btn-radar-refresh-all">立即刷新</button>
-      </div>
-      <div class="card radar-preview-card" id="radar-preview-card"></div>
-
-      <!-- My Saved Local Spots -->
-      <div class="section-label-grouped">我的私藏本地好店（优先融入推荐，零编造）</div>
-      <div class="inset-group">
-        <div class="group-row stack">
-          <div class="inline-search-row">
-            <input type="text" id="custom-spot-input" class="ios-input" placeholder="添加真实好店/去处（如：山海茶室 · 安静好聊）">
-            <button type="button" class="ios-btn-tinted small" id="btn-add-custom-spot">添加</button>
+          <div class="group-row stack">
+            <label class="row-label" for="my-hobbies-input">我的真实兴趣（用逗号分隔）</label>
+            <input type="text" id="my-hobbies-input" class="ios-input" placeholder="例如：羽毛球, 探店美食, 摄影, 自驾">
           </div>
-          <div class="chip-wrap" id="custom-spots-list"></div>
-        </div>
-      </div>
-
-      <!-- Section 2: DeepSeek / LLM Zero-Leak Security Config -->
-      <div class="section-label-grouped">DeepSeek 大模型与零泄露安全连接</div>
-      <div class="card security-banner" id="security-status-banner"></div>
-      <div class="inset-group">
-        <div class="group-row stack">
-          <label class="row-label" for="setting-conn-mode">连接模式</label>
-          <select id="setting-conn-mode" class="ios-select">
-            <option value="same-origin">同域安全代理 /api/proxy（Vercel / 本地预览推荐，Key 零暴露）</option>
-            <option value="worker">自定义 Cloudflare Worker 网关（纯 GitHub Pages 推荐）</option>
-            <option value="direct">浏览器直连模式（仅限 OpenRouter 等支持 CORS 的网关）</option>
-          </select>
-        </div>
-        <div class="group-row stack hidden" id="row-worker-url">
-          <label class="row-label" for="setting-worker-url">Cloudflare Worker 地址</label>
-          <input type="url" id="setting-worker-url" class="ios-input" placeholder="https://your-worker.workers.dev">
-        </div>
-        <div class="group-row stack" id="row-access-code">
-          <label class="row-label" for="setting-access-code">私人访问口令（APP_ACCESS_CODE）</label>
-          <input type="password" id="setting-access-code" class="ios-input" placeholder="若服务端已设置访问口令，在此输入一次即可">
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="setting-model">模型名称</label>
-          <input type="text" id="setting-model" class="ios-input" placeholder="deepseek-chat">
-          <div class="chip-scroll" id="model-preset-chips">
-            <button type="button" class="pill-chip" data-model="deepseek-chat">deepseek-chat</button>
-            <button type="button" class="pill-chip" data-model="deepseek-reasoner">deepseek-reasoner</button>
-            <button type="button" class="pill-chip" data-model="qwen-plus">qwen-plus</button>
-            <button type="button" class="pill-chip" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+          <div class="group-row stack">
+            <label class="row-label" for="my-vibe-input">我希望呈现的沟通风格</label>
+            <input type="text" id="my-vibe-input" class="ios-input" placeholder="例如：真诚不油腻、带一点冷幽默、注重倾听">
           </div>
         </div>
-        <div class="group-row stack">
-          <label class="row-label" for="setting-api-base">API 接口地址（服务端已托管 DeepSeek 时可留空）</label>
-          <input type="url" id="setting-api-base" class="ios-input" placeholder="https://api.deepseek.com/chat/completions">
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="setting-api-key">个人 API Key（服务端已配置 DEEPSEEK_API_KEY 时无需填写）</label>
-          <input type="password" id="setting-api-key" class="ios-input" placeholder="仅保存在本机浏览器 localStorage，不上传 GitHub">
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="setting-amap-key">高德 Web 服务 Key（选填，用于国内更精准周边美食）</label>
-          <input type="password" id="setting-amap-key" class="ios-input" placeholder="不填也可免费使用 OpenStreetMap 周边雷达">
-        </div>
-        <div class="group-row action-row">
-          <button type="button" class="ios-btn-primary" id="btn-test-connection">测试安全连接</button>
-        </div>
       </div>
 
-      <!-- Section 3: My Persona -->
-      <div class="section-label-grouped">我的个人画像（让分享型话题更贴合你）</div>
-      <div class="inset-group">
-        <div class="group-row stack">
-          <label class="row-label" for="my-occupation-input">我的职业 / 日常状态</label>
-          <input type="text" id="my-occupation-input" class="ios-input" placeholder="例如：互联网产品/工程师，朝九晚六偶尔加班">
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="my-hobbies-input">我的真实兴趣（用逗号分隔）</label>
-          <input type="text" id="my-hobbies-input" class="ios-input" placeholder="例如：羽毛球, 探店美食, 摄影, 自驾">
-        </div>
-        <div class="group-row stack">
-          <label class="row-label" for="my-vibe-input">我希望呈现的沟通风格</label>
-          <input type="text" id="my-vibe-input" class="ios-input" placeholder="例如：真诚不油腻、带一点冷幽默、注重倾听">
-        </div>
-      </div>
-
-      <!-- Section 4: Appearance & Data Backup -->
-      <div class="section-label-grouped">外观模式与本机隐私备份</div>
-      <div class="inset-group">
-        <div class="group-row stack">
-          <div class="row-label">界面外观</div>
-          <div class="segmented-control" id="theme-segmented" role="tablist" aria-label="界面外观">
-            <div class="segmented-thumb" id="theme-thumb"></div>
-            <button type="button" class="segmented-btn" data-theme="system" role="tab">跟随系统</button>
-            <button type="button" class="segmented-btn" data-theme="light" role="tab">浅色</button>
-            <button type="button" class="segmented-btn" data-theme="dark" role="tab">深色</button>
+      <!-- Sub-panel 3: 连接与数据 -->
+      <div class="radar-subpanel hidden" id="radar-panel-settings">
+        <div class="section-label-grouped">DeepSeek 大模型与零泄露安全连接</div>
+        <div class="card security-banner" id="security-status-banner"></div>
+        <div class="inset-group">
+          <div class="group-row stack">
+            <label class="row-label" for="setting-conn-mode">连接模式</label>
+            <select id="setting-conn-mode" class="ios-select">
+              <option value="same-origin">同域安全代理 /api/proxy（Cloudflare / Vercel 推荐，Key 零暴露）</option>
+              <option value="worker">自定义 Cloudflare Worker 网关（纯 GitHub Pages 推荐）</option>
+              <option value="direct">浏览器直连模式（仅限支持 CORS 的网关）</option>
+            </select>
+          </div>
+          <div class="group-row stack hidden" id="row-worker-url">
+            <label class="row-label" for="setting-worker-url">Cloudflare Worker 地址</label>
+            <input type="url" id="setting-worker-url" class="ios-input" placeholder="https://your-worker.workers.dev">
+          </div>
+          <div class="group-row stack" id="row-access-code">
+            <label class="row-label" for="setting-access-code">私人访问口令（APP_ACCESS_CODE）</label>
+            <input type="password" id="setting-access-code" class="ios-input" placeholder="若服务端已设置访问口令，在此输入一次即可">
+          </div>
+          <div class="group-row stack">
+            <label class="row-label" for="setting-model">模型名称</label>
+            <input type="text" id="setting-model" class="ios-input" placeholder="deepseek-chat">
+            <div class="chip-scroll" id="model-preset-chips">
+              <button type="button" class="pill-chip" data-model="deepseek-chat">deepseek-chat</button>
+              <button type="button" class="pill-chip" data-model="deepseek-reasoner">deepseek-reasoner</button>
+              <button type="button" class="pill-chip" data-model="qwen-plus">qwen-plus</button>
+              <button type="button" class="pill-chip" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+            </div>
+          </div>
+          <div class="group-row stack">
+            <label class="row-label" for="setting-api-base">API 接口地址（服务端已托管 DeepSeek 时可留空）</label>
+            <input type="url" id="setting-api-base" class="ios-input" placeholder="https://api.deepseek.com/chat/completions">
+          </div>
+          <div class="group-row stack">
+            <label class="row-label" for="setting-api-key">个人 API Key（服务端已配置 DEEPSEEK_API_KEY 时无需填写）</label>
+            <input type="password" id="setting-api-key" class="ios-input" placeholder="仅保存在本机浏览器 localStorage，不上传 GitHub">
+          </div>
+          <div class="group-row stack">
+            <label class="row-label" for="setting-amap-key">高德 Web 服务 Key（选填，用于国内更精准周边美食）</label>
+            <input type="password" id="setting-amap-key" class="ios-input" placeholder="服务端已配好时可留空">
+          </div>
+          <div class="group-row action-row">
+            <button type="button" class="ios-btn-primary" id="btn-test-connection">测试安全连接</button>
           </div>
         </div>
-        <div class="group-row">
-          <button type="button" class="row-action-btn" id="btn-export-backup">导出 JSON 备份（存至 iPhone 文件/iCloud）</button>
+
+        <div class="section-label-grouped">外观模式与本机隐私备份</div>
+        <div class="inset-group">
+          <div class="group-row stack">
+            <div class="row-label">界面外观</div>
+            <div class="segmented-control" id="theme-segmented" role="tablist" aria-label="界面外观">
+              <div class="segmented-thumb" id="theme-thumb"></div>
+              <button type="button" class="segmented-btn" data-theme="system" role="tab">跟随系统</button>
+              <button type="button" class="segmented-btn" data-theme="light" role="tab">浅色</button>
+              <button type="button" class="segmented-btn" data-theme="dark" role="tab">深色</button>
+            </div>
+          </div>
+          <div class="group-row">
+            <button type="button" class="row-action-btn" id="btn-export-backup">导出 JSON 备份（存至 iPhone 文件/iCloud）</button>
+          </div>
+          <div class="group-row">
+            <label class="row-action-btn" for="input-import-backup" style="cursor:pointer;">
+              导入恢复 JSON 备份
+              <input type="file" id="input-import-backup" accept=".json,application/json" class="hidden">
+            </label>
+          </div>
+          <div class="group-row">
+            <button type="button" class="row-action-btn destructive" id="btn-reset-demo">恢复初始演示数据</button>
+          </div>
         </div>
-        <div class="group-row">
-          <label class="row-action-btn" for="input-import-backup" style="cursor:pointer;">
-            导入恢复 JSON 备份
-            <input type="file" id="input-import-backup" accept=".json,application/json" class="hidden">
-          </label>
-        </div>
-        <div class="group-row">
-          <button type="button" class="row-action-btn destructive" id="btn-reset-demo">恢复初始演示数据</button>
-        </div>
+        <p class="footer-caption">语桥 ChatSpark · 数据全部保存在本机 · 遵循 Apple Human Interface Guidelines</p>
       </div>
-      <p class="footer-caption">语桥 ChatSpark · 数据全部保存在本机 · 遵循 Apple Human Interface Guidelines</p>
     </section>
   </main>
 
@@ -379,7 +400,7 @@
         </svg>
         <span>对象档案</span>
       </button>
-      <button type="button" class="tab-item" data-tab="view-radar" aria-label="本地与设置">
+      <button type="button" class="tab-item" data-tab="view-radar" aria-label="本地雷达">
         <svg class="sf-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 21s6-5.2 6-10a6 6 0 10-12 0c0 4.8 6 10 6 10z" stroke="currentColor" stroke-width="1.8"/>
           <circle cx="12" cy="11" r="2" stroke="currentColor" stroke-width="1.8"/>

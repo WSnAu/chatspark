@@ -92,7 +92,7 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
 【本地实时雷达情报】
 - 天气趋势：${intel.weatherLine}
 - 已核实真实地点列表：${intel.verifiedPlaces.length ? intel.verifiedPlaces.join('、') : '暂无具体店名（请聊菜系品类或请教她的私藏店，切勿编造店名）'}
-- 同城新鲜事参考：${intel.pinnedNews.length ? intel.pinnedNews.join(' | ') : '暂无'}
+- 娱乐热榜与同城新鲜事参考：${intel.pinnedNews.length ? intel.pinnedNews.join(' | ') : '暂无'}
 
 ${scopeRule}
 

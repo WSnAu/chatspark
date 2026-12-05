@@ -10,6 +10,43 @@ const ALLOWED_LLM_HOSTS = new Set([
   'open.bigmodel.cn',
 ]);
 
+const UNSAFE_NEWS_RE = /遇难|身亡|坠毁|爆炸|地震|战争|枪击|凶杀|贪污|落马|制裁|逮捕|起诉|火灾|车祸|暴毙|逝世|惨案|死亡|被查/;
+const ENTERTAIN_BOOST_RE = /电影|剧|综艺|歌手|演唱会|音乐|热梗|美食|明星|票房|动画|游戏|网红|打卡|旅行|脱口秀|CP|甜|穿搭/;
+const DOUYIN_LABEL_MAP = { 1: '新', 2: '荐', 3: '热', 4: '爆' };
+
+function formatHotValue(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, '')}万`;
+  return String(Math.round(n));
+}
+
+function isPublicIp(ip) {
+  if (!ip) return false;
+  return !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|fc|fd)/i.test(ip);
+}
+
+function getClientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  if (isPublicIp(xff)) return xff;
+  const xri = String(req.headers['x-real-ip'] || '').trim();
+  return isPublicIp(xri) ? xri : '';
+}
+
+function parseAmapRectangleCenter(rect) {
+  if (typeof rect !== 'string' || !rect.includes(';')) return null;
+  const parts = rect.split(';');
+  const p1 = parts[0].split(',').map(Number);
+  const p2 = parts[1].split(',').map(Number);
+  if (p1.length === 2 && p2.length === 2 && p1.every(Number.isFinite) && p2.every(Number.isFinite)) {
+    return {
+      lon: Number(((p1[0] + p2[0]) / 2).toFixed(4)),
+      lat: Number(((p1[1] + p2[1]) / 2).toFixed(4)),
+    };
+  }
+  return null;
+}
+
 function decodeXmlEntities(str) {
   return String(str || '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
@@ -27,18 +64,182 @@ function parseRssItems(xmlText) {
   for (const m of matches) {
     const block = m[1];
     const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/);
-    const dateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
     const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/);
     if (titleMatch) {
-      items.push({
-        title: decodeXmlEntities(titleMatch[1]).replace(/\s+-\s+[^-]+$/, ''),
-        pubDate: dateMatch ? dateMatch[1].trim() : '',
-        source: sourceMatch ? decodeXmlEntities(sourceMatch[1]) : '同城资讯',
-      });
+      const title = decodeXmlEntities(titleMatch[1]).replace(/\s+-\s+[^-]+$/, '');
+      if (title && !UNSAFE_NEWS_RE.test(title)) {
+        items.push({
+          title,
+          hotValue: '',
+          tag: '热讯',
+          source: sourceMatch ? decodeXmlEntities(sourceMatch[1]) : '娱乐资讯',
+        });
+      }
     }
-    if (items.length >= 6) break;
+    if (items.length >= 10) break;
   }
   return items;
+}
+
+async function fetchDouyinHotList() {
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Referer: 'https://www.iesdouyin.com/',
+    Accept: 'application/json, text/plain, */*',
+  };
+
+  try {
+    const res = await fetch('https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/', { headers });
+    if (res.ok) {
+      const data = await res.json();
+      const list = data.word_list || data.data?.word_list || [];
+      if (Array.isArray(list) && list.length > 0) {
+        return list
+          .map((item) => ({
+            title: String(item.word || '').trim(),
+            hotValue: formatHotValue(item.hot_value),
+            tag: DOUYIN_LABEL_MAP[item.label] || '',
+            source: '抖音热榜',
+          }))
+          .filter((x) => x.title && !UNSAFE_NEWS_RE.test(x.title));
+      }
+    }
+  } catch {
+    // Try secondary Douyin web endpoint
+  }
+
+  try {
+    const res2 = await fetch(
+      'https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1',
+      { headers: { ...headers, Referer: 'https://www.douyin.com/' } }
+    );
+    if (res2.ok) {
+      const data2 = await res2.json();
+      const list2 = data2.data?.word_list || [];
+      if (Array.isArray(list2) && list2.length > 0) {
+        return list2
+          .map((item) => ({
+            title: String(item.word || '').trim(),
+            hotValue: formatHotValue(item.hot_value),
+            tag: DOUYIN_LABEL_MAP[item.label] || '',
+            source: '抖音热榜',
+          }))
+          .filter((x) => x.title && !UNSAFE_NEWS_RE.test(x.title));
+      }
+    }
+  } catch {
+    // Fall through
+  }
+
+  return [];
+}
+
+async function fetchBaiduEntertainmentHot() {
+  try {
+    const res = await fetch('https://top.baidu.com/api/board?platform=wise&tab=entertainment', {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+        Referer: 'https://top.baidu.com/board?tab=entertainment',
+      },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rawCards = data?.data?.cards?.[0]?.content || [];
+    const flat = [];
+    for (const entry of rawCards) {
+      if (Array.isArray(entry.content)) flat.push(...entry.content);
+      else flat.push(entry);
+    }
+    return flat
+      .map((item) => {
+        const title = String(item.word || item.query || '').trim();
+        const tagCode = String(item.hotTag || '');
+        const tag = tagCode === '3' ? '爆' : tagCode === '1' ? '热' : '娱乐';
+        return {
+          title,
+          hotValue: formatHotValue(item.hotScore),
+          tag,
+          source: '娱乐热榜',
+        };
+      })
+      .filter((x) => x.title && !UNSAFE_NEWS_RE.test(x.title));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchToutiaoHot() {
+  try {
+    const res = await fetch('https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc', {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.data || [])
+      .map((item) => ({
+        title: String(item.Title || '').trim(),
+        hotValue: formatHotValue(item.HotValue),
+        tag: item.LabelDesc || '',
+        source: '头条热榜',
+      }))
+      .filter((x) => x.title && !UNSAFE_NEWS_RE.test(x.title));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchEntertainmentHotspots(city) {
+  const collected = [];
+  const seen = new Set();
+  const pushItems = (list) => {
+    for (const item of list) {
+      const key = item.title.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        collected.push(item);
+      }
+    }
+  };
+
+  pushItems(await fetchDouyinHotList());
+  if (collected.length < 6) {
+    pushItems(await fetchBaiduEntertainmentHot());
+  }
+  if (collected.length < 6) {
+    pushItems(await fetchToutiaoHot());
+  }
+  if (collected.length === 0 && city) {
+    try {
+      const q = encodeURIComponent(`${city} 演唱会 OR 电影 OR 综艺 OR 音乐节 OR 美食 OR 展`);
+      const upstream = await fetch(`https://news.google.com/rss/search?q=${q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`, {
+        headers: { 'User-Agent': 'ChatSpark-Bot/2.2' },
+      });
+      if (upstream.ok) {
+        pushItems(parseRssItems(await upstream.text()));
+      }
+    } catch {
+      // Empty fallback
+    }
+  }
+
+  return collected
+    .map((item, idx) => {
+      const isCity = Boolean(city && item.title.includes(city));
+      const isEntertain = ENTERTAIN_BOOST_RE.test(item.title) || item.source === '娱乐热榜';
+      return {
+        ...item,
+        tag: isCity ? '同城' : item.tag || (isEntertain ? '娱乐' : '热议'),
+        _score: (isCity ? 200 : 0) + (isEntertain ? 100 : 0) - idx,
+      };
+    })
+    .sort((a, b) => b._score - a._score)
+    .slice(0, 10)
+    .map(({ _score, ...rest }) => rest);
 }
 
 module.exports = async function handler(req, res) {
@@ -72,20 +273,132 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // Action: Local News RSS
+  // Action: Reverse Geocode GPS -> Chinese City & District
+  if (req.method === 'GET' && action === 'regeo') {
+    const lat = req.query?.lat || '';
+    const lon = req.query?.lon || '';
+    if (!lat || !lon) return res.status(200).json({ city: '', district: '' });
+
+    const amapKey = req.headers['x-amap-key'] || process.env.AMAP_WEB_KEY;
+    if (amapKey) {
+      try {
+        const amapUrl = `https://restapi.amap.com/v3/geocode/regeo?key=${encodeURIComponent(
+          amapKey
+        )}&location=${encodeURIComponent(`${lon},${lat}`)}&extensions=base`;
+        const up = await fetch(amapUrl);
+        if (up.ok) {
+          const data = await up.json();
+          const ac = data?.regeocode?.addressComponent || {};
+          const rawCity = Array.isArray(ac.city) ? ac.province || '' : ac.city || ac.province || '';
+          const city = String(rawCity).replace(/市$/, '').trim();
+          const district = Array.isArray(ac.district) ? '' : String(ac.district || '').trim();
+          if (city) {
+            return res.status(200).json({ city, district, lat: Number(lat), lon: Number(lon), source: '高德逆地理定位' });
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        lat
+      )}&longitude=${encodeURIComponent(lon)}&localityLanguage=zh`;
+      const up = await fetch(bdcUrl);
+      if (up.ok) {
+        const data = await up.json();
+        const city = String(data.city || data.principalSubdivision || '').replace(/市$/, '').trim();
+        const district = String(data.locality || '').trim();
+        if (city) {
+          return res.status(200).json({ city, district, lat: Number(lat), lon: Number(lon), source: 'BigDataCloud 定位' });
+        }
+      }
+    } catch {
+      // Fall through
+    }
+
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lon)}&accept-language=zh-CN`;
+      const up = await fetch(nomUrl, { headers: { 'User-Agent': 'ChatSpark-Bot/2.2' } });
+      if (up.ok) {
+        const data = await up.json();
+        const addr = data.address || {};
+        const city = String(addr.city || addr.town || addr.state || '').replace(/市$/, '').trim();
+        const district = String(addr.suburb || addr.district || addr.county || '').trim();
+        if (city) {
+          return res.status(200).json({ city, district, lat: Number(lat), lon: Number(lon), source: 'Nominatim 定位' });
+        }
+      }
+    } catch {
+      // Fall through
+    }
+
+    return res.status(200).json({ city: '', district: '', lat: Number(lat), lon: Number(lon) });
+  }
+
+  // Action: IP Geolocation fallback
+  if (req.method === 'GET' && action === 'ipgeo') {
+    const amapKey = req.headers['x-amap-key'] || process.env.AMAP_WEB_KEY;
+    const clientIp = getClientIp(req);
+    if (amapKey) {
+      try {
+        const ipParam = clientIp ? `&ip=${encodeURIComponent(clientIp)}` : '';
+        const amapUrl = `https://restapi.amap.com/v3/ip?key=${encodeURIComponent(amapKey)}${ipParam}`;
+        const up = await fetch(amapUrl);
+        if (up.ok) {
+          const data = await up.json();
+          if (data.status === '1' && typeof data.city === 'string' && data.city) {
+            const center = parseAmapRectangleCenter(data.rectangle);
+            return res.status(200).json({
+              city: data.city.replace(/市$/, '').trim(),
+              district: '',
+              lat: center ? center.lat : null,
+              lon: center ? center.lon : null,
+              source: '高德 IP 定位',
+            });
+          }
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    return res.status(200).json({ city: '', district: '', lat: null, lon: null });
+  }
+
+  // Action: Proxied Open-Meteo Weather Forecast
+  if (req.method === 'GET' && action === 'weather') {
+    const lat = req.query?.lat || '';
+    const lon = req.query?.lon || '';
+    if (!lat || !lon) return res.status(400).json({ error: '缺少经纬度参数' });
+    const baseQuery = `latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(
+      lon
+    )}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=4`;
+    try {
+      const up = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}&models=cma_grapes_global`);
+      if (up.ok) {
+        const data = await up.json();
+        if (data && data.current && data.daily) return res.status(200).json(data);
+      }
+    } catch {
+      // Fallback
+    }
+    try {
+      const up2 = await fetch(`https://api.open-meteo.com/v1/forecast?${baseQuery}`);
+      if (!up2.ok) return res.status(502).json({ error: '天气接口暂不可用' });
+      return res.status(200).json(await up2.json());
+    } catch {
+      return res.status(502).json({ error: '天气接口连接超时' });
+    }
+  }
+
+  // Action: Entertainment Hot List + Local Buzz (Douyin-style)
   if (req.method === 'GET' && action === 'news') {
     const city = String(req.query?.city || '').trim();
-    if (!city) return res.status(200).json({ items: [] });
-    try {
-      const q = encodeURIComponent(`${city} 美食 OR 展览 OR 活动 OR 新鲜事`);
-      const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`;
-      const upstream = await fetch(rssUrl, { headers: { 'User-Agent': 'ChatSpark-Bot/2.0' } });
-      if (!upstream.ok) return res.status(200).json({ items: [] });
-      const xmlText = await upstream.text();
-      return res.status(200).json({ items: parseRssItems(xmlText) });
-    } catch {
-      return res.status(200).json({ items: [] });
-    }
+    const items = await fetchEntertainmentHotspots(city);
+    return res.status(200).json({ items });
   }
 
   // Action: Optional Amap POI Search
@@ -121,7 +434,12 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  let body;
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  } catch {
+    return res.status(400).json({ error: '请求体 JSON 格式无效' });
+  }
   const targetUrl = body.targetUrl || 'https://api.deepseek.com/chat/completions';
 
   let parsedUrl;
