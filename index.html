@@ -220,21 +220,24 @@
       <!-- 严格对应对象所在市的「XX市榜」 -->
       <div class="paper-card">
         <div class="douyin-toolbar">
-          <h2 class="section-bar-title" id="city-board-heading" style="font-size:18px;">赣州市榜</h2>
-          <span class="section-bar-meta" id="douyin-meta-line"></span>
+          <div>
+            <h2 class="section-bar-title" id="city-board-heading" style="font-size:18px;">赣州市榜</h2>
+            <div class="section-bar-meta" id="douyin-meta-line"></div>
+          </div>
+          <a id="link-open-douyin-app" class="outline-btn" href="snssdk1128://search">打开抖音</a>
         </div>
 
         <div id="douyin-hot-list"></div>
 
         <div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--hairline-strong);">
           <div class="inline-row" style="margin-bottom:8px;">
-            <textarea id="custom-hotspot-input" rows="1" class="paper-textarea auto-grow" placeholder="贴入刚刷到的抖音市榜热词"></textarea>
+            <button type="button" class="outline-btn" id="btn-paste-clipboard-board" style="flex:1;">粘贴剪贴板换榜</button>
+            <button type="button" class="ghost-btn danger hidden" id="btn-clear-city-board">清空</button>
+          </div>
+          <div class="inline-row align-end">
+            <textarea id="custom-hotspot-input" rows="1" class="paper-textarea auto-grow" placeholder="粘贴抖音市榜截屏文字，或输入热词"></textarea>
             <button type="button" class="outline-btn" id="btn-add-custom-hotspot">记入</button>
           </div>
-          <div class="chip-flow" id="custom-hotspot-chips" style="margin-bottom:6px;"></div>
-          <a id="link-open-douyin-city" class="ghost-btn accent" href="https://www.douyin.com/search/%E8%B5%A3%E5%B7%9E%E5%B8%82%E6%A6%9C" target="_blank" rel="noopener noreferrer">
-            去抖音搜「<span id="douyin-search-city-name">赣州</span>市榜」 →
-          </a>
         </div>
       </div>
 
@@ -242,7 +245,7 @@
       <div class="paper-card">
         <h2 class="section-bar-title" id="local-places-heading" style="font-size:17px;margin-bottom:8px;">周边与私藏</h2>
         <div id="local-places-body" style="margin-bottom:12px;"></div>
-        <div class="inline-row" style="margin-bottom:8px;">
+        <div class="inline-row align-end" style="margin-bottom:8px;">
           <textarea id="custom-spot-input" rows="1" class="paper-textarea auto-grow" placeholder="记一个真实小馆或去处"></textarea>
           <button type="button" class="outline-btn" id="btn-add-custom-spot">添加</button>
         </div>

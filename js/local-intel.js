@@ -315,61 +315,128 @@ export async function fetchLocalPOIs(lat, lon) {
   }
 }
 
+export const DOUYIN_APP_SEARCH_SCHEME = 'snssdk1128://search';
+
 export function buildDouyinSearchUrl(query) {
   return `https://www.douyin.com/search/${encodeURIComponent(String(query || '').trim())}`;
 }
 
-export function cleanPastedDouyinText(raw) {
-  let text = String(raw || '').trim();
-  if (!text) return '';
-  text = text
-    .replace(/https?:\/\/\S+/gi, ' ')
-    .replace(/\d+\.\d+\s+[A-Za-z]{2,}\s+\d{2}\/\d{2}\s+[A-Za-z@:/]+/g, ' ')
-    .replace(/复制打开抖音[^，。\n]*[，。]?/g, ' ')
-    .replace(/打开抖音搜索[^，。\n]*[，。]?/g, ' ')
-    .replace(/[#@]\S+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (text.length > 60) text = `${text.slice(0, 60)}…`;
-  return text;
-}
+const UI_NOISE_EXACT = new Set([
+  '搜索',
+  '取消',
+  '猜你想搜',
+  '历史记录',
+  '全部',
+  '综合',
+  '视频',
+  '用户',
+  '直播',
+  '商品',
+  '抖音热榜',
+  '热榜',
+  '娱乐榜',
+  '社会榜',
+  '挑战榜',
+  '种草榜',
+  '上升榜',
+  '同城榜',
+  '热搜榜',
+  '同城',
+  '团购',
+  '商城',
+  '首页',
+  '朋友',
+  '消息',
+  '我',
+  '切换城市',
+  '查看完整榜单',
+  '更多榜单',
+  '置顶',
+  '热',
+  '爆',
+  '新',
+  '荐',
+]);
 
-export async function fetchCityBillboard(cityName = '赣州') {
-  const cleanCity = normalizeCityName(cityName || '赣州');
-  try {
-    const res = await fetch(`./data/douyin-hot.json?t=${Date.now()}`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
-    const citiesMap = payload.cities || {};
-    const exact = Array.isArray(citiesMap[cleanCity]) ? citiesMap[cleanCity] : null;
-    if (exact) {
-      return {
-        city: cleanCity,
-        updatedAt: payload.updatedAt || '',
-        source: payload.source || `${cleanCity}市榜`,
-        items: exact,
-      };
+const PURE_STATUS_RE = /^(?:\d{1,2}:\d{2}|\d{1,3}%|5G|4G|3G|2G|Wi-?Fi|LTE|HD|VPN|中国移动|中国联通|中国电信)$/i;
+const PURE_UPDATE_RE = /^(?:每分钟更新|实时更新|刚刚更新|.*更新于\s*\d.*)$/;
+const PURE_RANK_RE = /^(?:TOP\s*)?\d{1,2}[.、．]?$/i;
+const PURE_HEAT_RE = /^(?:热度\s*)?(\d+(?:\.\d+)?\s*[万wW千kK])(?:\s*(?:热度|人在看|万人在看|讨论|[热爆新荐置顶同城]))*$|^(?:热度\s*)?\d+(?:\.\d+)?\s*(?:人在看|讨论)$/;
+
+export function parseDouyinCityBoardText(rawText, cityName = '') {
+  const cleanCity = normalizeCityName(cityName);
+  const cleanedShare = String(rawText || '')
+    .replace(/https?:\/\/\S+/gi, '\n')
+    .replace(/\d+\.\d+\s+[A-Za-z]{2,}\s+\d{2}\/\d{2}\s+[A-Za-z@:/]+/g, '\n')
+    .replace(/复制打开抖音[^，。\n]*[，。]?/g, '\n')
+    .replace(/打开抖音搜索[^，。\n]*[，。]?/g, '\n');
+
+  const lines = cleanedShare
+    .split(/\r?\n+/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const items = [];
+  const seen = new Set();
+
+  for (const rawLine of lines) {
+    // Skip iOS status bar & UI navigation lines
+    if (PURE_STATUS_RE.test(rawLine) || PURE_UPDATE_RE.test(rawLine) || PURE_RANK_RE.test(rawLine)) {
+      continue;
+    }
+    if (UI_NOISE_EXACT.has(rawLine)) continue;
+    // Skip combined UI navigation lines where all space-separated tokens are UI noise (e.g. "取消 搜索", "同城 团购 商城")
+    const tokens = rawLine.replace(/^[<‹←>|/]+\s*/, '').split(/[\s|/·]+/).filter(Boolean);
+    if (tokens.length > 0 && tokens.every((tk) => UI_NOISE_EXACT.has(tk) || PURE_STATUS_RE.test(tk))) {
+      continue;
+    }
+    if (cleanCity && (rawLine === cleanCity || rawLine === `${cleanCity}市` || rawLine === `${cleanCity}榜` || rawLine === `${cleanCity}市榜`)) {
+      continue;
+    }
+    if (/^[\u4e00-\u9fa5]{2,6}榜$/.test(rawLine)) continue;
+    // Skip tab rows that contain 2+ board names like "抖音热榜 娱乐榜 赣州榜"
+    const boardMatches = rawLine.match(/[\u4e00-\u9fa5]{2,5}榜/g);
+    if (boardMatches && boardMatches.length >= 2 && rawLine.length <= 28) continue;
+
+    // Attach standalone heat line (e.g. "156.2万 热") to previous topic
+    const heatOnlyMatch = rawLine.match(PURE_HEAT_RE);
+    if (heatOnlyMatch) {
+      if (items.length > 0 && !items[items.length - 1].hotValue && heatOnlyMatch[1]) {
+        items[items.length - 1].hotValue = heatOnlyMatch[1].replace(/\s+/g, '');
+      }
+      continue;
     }
 
-    // Fuzzy key fallback (e.g., 赣州市 -> 赣州)
-    const matchedKey = Object.keys(citiesMap).find((k) => normalizeCityName(k) === cleanCity);
-    return {
-      city: cleanCity,
-      updatedAt: payload.updatedAt || '',
-      source: payload.source || `${cleanCity}市榜`,
-      items: matchedKey && Array.isArray(citiesMap[matchedKey]) ? citiesMap[matchedKey] : [],
-    };
-  } catch {
-    return {
-      city: cleanCity,
-      updatedAt: '',
-      source: '',
-      items: [],
-    };
+    let line = rawLine;
+    let hotValue = '';
+
+    // Extract trailing heat value & badge (e.g. "话题名 156.2万 热")
+    const tailHeat = line.match(/\s+(\d+(?:\.\d+)?\s*[万wW千kK])(?:\s*(?:热度|人在看|[热爆新荐]))?$/);
+    if (tailHeat) {
+      hotValue = tailHeat[1].replace(/\s+/g, '');
+      line = line.slice(0, tailHeat.index).trim();
+    } else {
+      line = line.replace(/\s+(?:热|爆|新|荐)$/, '').trim();
+    }
+
+    // Strip leading ranking number ONLY when it is not part of a year/date/quantity/percentage
+    const leadRank = line.match(
+      /^(?:TOP\s*)?\d{1,2}(?![\d%月日号点年岁元块斤公里米天小时分钟万亿折倍家个条位名场次届期集部首度℃a-zA-Z])[.、．:\-\s]\s*(.+)$/i
+    );
+    if (leadRank) {
+      line = leadRank[1].trim();
+    }
+
+    line = line.replace(/^[#·]+|[#·]+$/g, '').trim();
+    if (line.length < 3 || UI_NOISE_EXACT.has(line)) continue;
+    if (seen.has(line)) continue;
+
+    seen.add(line);
+    items.push({ title: line, hotValue });
+    if (items.length >= 20) break;
   }
+
+  return items;
 }
 
 export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
@@ -379,13 +446,11 @@ export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
 
   const myWeatherPromise = fetchLocalWeatherDelta(myLoc.lat, myLoc.lon);
   const partnerWeatherPromise = sameCity ? myWeatherPromise : fetchLocalWeatherDelta(partnerLoc.lat, partnerLoc.lon);
-  const boardPromise = fetchCityBillboard(partnerCity);
   const poiPromise = fetchLocalPOIs(partnerLoc.lat, partnerLoc.lon);
 
-  const [myWRes, partnerWRes, boardRes, poiRes] = await Promise.allSettled([
+  const [myWRes, partnerWRes, poiRes] = await Promise.allSettled([
     myWeatherPromise,
     partnerWeatherPromise,
-    boardPromise,
     poiPromise,
   ]);
 
@@ -395,7 +460,6 @@ export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
     : partnerWRes.status === 'fulfilled'
       ? partnerWRes.value
       : null;
-  const board = boardRes.status === 'fulfilled' ? boardRes.value : { city: partnerCity, updatedAt: '', source: '', items: [] };
 
   return {
     myWeather,
@@ -404,9 +468,5 @@ export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
     partnerWeatherCityKey: `${partnerCity}_${partnerLoc.lat}_${partnerLoc.lon}`,
     partnerPlaces: poiRes.status === 'fulfilled' ? poiRes.value.places : [],
     partnerPlacesSource: poiRes.status === 'fulfilled' ? poiRes.value.source : '',
-    cityBoardUpdatedAt: board.updatedAt || '',
-    cityBoardSource: board.source || '',
-    cityBoardCity: partnerCity,
-    cityBoardItems: board.items || [],
   };
 }

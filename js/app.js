@@ -16,14 +16,14 @@ import {
 } from './storage.js';
 import {
   CHINA_PRESET_CITIES,
+  DOUYIN_APP_SEARCH_SCHEME,
   buildDouyinSearchUrl,
   buildWeatherContrast,
-  cleanPastedDouyinText,
-  fetchCityBillboard,
   fetchLocalWeatherDelta,
   geocodeCity,
   locateCurrentDevice,
   normalizeCityName,
+  parseDouyinCityBoardText,
   refreshFullLocalIntel,
   resolveCityCoords,
 } from './local-intel.js';
@@ -90,17 +90,51 @@ async function copyText(text) {
 
 function autoResizeTextarea(ta) {
   if (!ta) return;
-  ta.style.height = 'auto';
-  const next = Math.min(Math.max(ta.scrollHeight, 44), 150);
-  ta.style.height = `${next}px`;
+  if (ta.offsetParent === null) {
+    ta.style.height = '';
+    ta.style.overflowY = '';
+    return;
+  }
+  const minH = Number(ta.dataset.minHeight) || 46;
+  const maxH = Number(ta.dataset.maxHeight) || 240;
+  const prevScrollTop = ta.scrollTop;
+
+  ta.style.minHeight = '0px';
+  ta.style.height = '0px';
+
+  const cs = window.getComputedStyle(ta);
+  const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  const needed = Math.ceil(ta.scrollHeight + borderY + 2);
+  const clamped = Math.min(Math.max(needed, minH), maxH);
+
+  ta.style.minHeight = `${minH}px`;
+  ta.style.height = `${clamped}px`;
+  ta.style.overflowY = needed > maxH ? 'auto' : 'hidden';
+  if (needed > maxH) {
+    ta.scrollTop = prevScrollTop;
+  }
 }
 
 function initAutoGrow(root = document) {
   root.querySelectorAll('.auto-grow').forEach((ta) => {
+    if (ta.dataset.singleline === '1' && /[\r\n]/.test(ta.value)) {
+      ta.value = ta.value.replace(/[\r\n]+/g, '');
+    }
     autoResizeTextarea(ta);
     if (!ta.dataset.autogrowBound) {
       ta.dataset.autogrowBound = '1';
-      ta.addEventListener('input', () => autoResizeTextarea(ta));
+      ta.addEventListener('input', () => {
+        if (ta.dataset.singleline === '1' && /[\r\n]/.test(ta.value)) {
+          const pos = ta.selectionStart || ta.value.length;
+          ta.value = ta.value.replace(/[\r\n]+/g, '');
+          try {
+            ta.setSelectionRange(pos, pos);
+          } catch {
+            // Ignore
+          }
+        }
+        autoResizeTextarea(ta);
+      });
     }
   });
 }
@@ -173,9 +207,10 @@ function openSheet(title, renderFn) {
   titleEl.textContent = title;
   body.innerHTML = '';
   renderFn(body);
-  initAutoGrow(body);
   backdrop.classList.remove('hidden');
   backdrop.setAttribute('aria-hidden', 'false');
+  initAutoGrow(body);
+  requestAnimationFrame(() => initAutoGrow(body));
 }
 
 function closeSheet() {
@@ -583,8 +618,8 @@ function renderProfilesView() {
             <div style="padding-top:12px;border-top:1px dashed var(--hairline-strong);">
               <span class="field-label">备忘小事（${pendingCount}）</span>
               <textarea id="hook-content-${esc(p.id)}" rows="1" class="paper-textarea auto-grow" placeholder="她提过的小事" style="margin-bottom:8px;"></textarea>
-              <div class="inline-row" style="margin-bottom:10px;">
-                <input type="text" id="hook-hint-${esc(p.id)}" class="paper-input" placeholder="回访时机（选填）">
+              <div class="inline-row align-end" style="margin-bottom:10px;">
+                <textarea id="hook-hint-${esc(p.id)}" rows="1" class="paper-textarea auto-grow" placeholder="回访时机（选填）"></textarea>
                 <button type="button" class="outline-btn" data-add-hook="${esc(p.id)}">记下</button>
               </div>
               ${
@@ -785,7 +820,7 @@ function openProfileEditorSheet(profileOrNull) {
         </div>
         <div style="flex:1;min-width:0;">
           <label class="field-label" for="ep-district">区县</label>
-          <input id="ep-district" class="paper-input" value="${esc(target.district)}" placeholder="章贡区">
+          <textarea id="ep-district" rows="1" class="paper-textarea auto-grow" placeholder="章贡区">${esc(target.district)}</textarea>
         </div>
       </div>
       <div>
@@ -911,8 +946,8 @@ function openCityPickerSheet(role = 'me') {
 
       <div>
         <label class="field-label" for="sheet-district-input">区县补充</label>
-        <div class="inline-row">
-          <input type="text" id="sheet-district-input" class="paper-input" value="${esc(currentDistrict)}" placeholder="如：章贡区、西湖区">
+        <div class="inline-row align-end">
+          <textarea id="sheet-district-input" rows="1" class="paper-textarea auto-grow" placeholder="如：章贡区、西湖区">${esc(currentDistrict)}</textarea>
           <button type="button" class="outline-btn" id="btn-sheet-save-district">保存</button>
         </div>
       </div>
@@ -1009,26 +1044,26 @@ function renderLocalView() {
     contrastEl.classList.add('hidden');
   }
 
-  // Partner city billboard ONLY (no national leaderboard)
+  // Partner city billboard ONLY (user-imported from Douyin App)
   document.getElementById('city-board-heading').textContent = `${partnerCity}市榜`;
-  document.getElementById('douyin-search-city-name').textContent = partnerCity;
-  document.getElementById('link-open-douyin-city').href = buildDouyinSearchUrl(`${partnerCity}市榜`);
+  document.getElementById('link-open-douyin-app').href = DOUYIN_APP_SEARCH_SCHEME;
 
-  const timeTip = intel?.cityBoardUpdatedAt ? intel.cityBoardUpdatedAt.replace('T', ' ').slice(5, 16) : '';
+  const board = intel?.cityBoards?.[partnerCity] || { updatedAt: '', items: [] };
+  const boardItems = Array.isArray(board.items) ? board.items : [];
+  const timeTip = board.updatedAt ? board.updatedAt.replace('T', ' ').slice(5, 16) : '';
   document.getElementById('douyin-meta-line').textContent = timeTip;
+  document.getElementById('btn-clear-city-board').classList.toggle('hidden', boardItems.length === 0);
 
-  const boardItems = intel?.cityBoardCity === partnerCity ? intel.cityBoardItems || [] : [];
   const pinnedList = intel?.pinnedHotspots || [];
   const hotContainer = document.getElementById('douyin-hot-list');
 
   if (boardItems.length === 0) {
     hotContainer.innerHTML = `
-      <div style="padding:10px 0;font-size:13px;color:var(--ink-muted);">
-        暂未拉取到「${esc(partnerCity)}市榜」条目，可点刷新或去抖音查看后在下方记入。
+      <div style="padding:10px 0;font-size:13px;color:var(--ink-muted);line-height:1.55;">
+        暂无「${esc(partnerCity)}市榜」。点右上「打开抖音」进「${esc(partnerCity)}榜」截屏拷贝文字，点下方按钮一键换榜。
       </div>`;
   } else {
     hotContainer.innerHTML = boardItems
-      .slice(0, 8)
       .map((item, idx) => {
         const rank = String(idx + 1).padStart(2, '0');
         const isPinned = pinnedList.includes(item.title);
@@ -1036,13 +1071,15 @@ function renderLocalView() {
         <div class="hot-list-row">
           <span class="hot-rank-num ${idx < 3 ? 'top' : ''}">${rank}</span>
           <div class="hot-row-main">
-            <a class="hot-row-title" href="${esc(item.url || buildDouyinSearchUrl(item.title))}" target="_blank" rel="noopener noreferrer">
+            <a class="hot-row-title" href="${esc(buildDouyinSearchUrl(item.title))}" target="_blank" rel="noopener noreferrer">
               ${esc(item.title)}
             </a>
+            ${item.hotValue ? `<div class="hot-row-meta"><span class="tabular-nums">${esc(item.hotValue)}</span></div>` : ''}
           </div>
           <div class="hot-row-actions">
             <button type="button" class="mini-pill-btn ${isPinned ? 'selected' : ''}" data-pin-hotspot="${esc(item.title)}">${isPinned ? '已选' : '选用'}</button>
             <button type="button" class="mini-pill-btn" data-chat-hotspot="${esc(item.title)}">去聊</button>
+            <button type="button" class="ghost-btn danger" data-del-board-item="${idx}" aria-label="删除" style="padding:0 6px;min-width:34px;">×</button>
           </div>
         </div>`;
       })
@@ -1071,22 +1108,19 @@ function renderLocalView() {
         handleGenerateTree(`${partnerCity}市榜：${title}`, `用“刷抖音${partnerCity}榜看到”的日常口吻自然切入`);
       });
     });
-  }
 
-  // Custom noted hotspots for partnerCity
-  const cityCustom = intel?.customHotspotsByCity?.[partnerCity] || [];
-  const customHotEl = document.getElementById('custom-hotspot-chips');
-  customHotEl.innerHTML = cityCustom
-    .map((txt, idx) => `<button type="button" class="ink-chip active" data-del-custom-hot="${idx}">${esc(txt)} ×</button>`)
-    .join('');
-  customHotEl.querySelectorAll('[data-del-custom-hot]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.getAttribute('data-del-custom-hot'));
-      state.localIntelCache.customHotspotsByCity[partnerCity].splice(idx, 1);
-      saveState(state);
-      renderLocalView();
+    hotContainer.querySelectorAll('[data-del-board-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-del-board-item'));
+        const cur = state.localIntelCache.cityBoards?.[partnerCity];
+        if (!cur || !Array.isArray(cur.items)) return;
+        cur.items.splice(idx, 1);
+        markProfileMutated();
+        saveState(state);
+        renderLocalView();
+      });
     });
-  });
+  }
 
   // Nearby real OSM places (partner city)
   document.getElementById('local-places-heading').textContent = `${partnerCity}去处与私藏`;
@@ -1136,21 +1170,22 @@ function openSettingsSheet() {
 
         <div>
           <label class="field-label" for="set-api-key">API Key</label>
-          <div class="inline-row">
+          <div class="inline-row align-end">
             <input type="password" id="set-api-key" class="paper-input" value="${esc(state.settings.apiKey || '')}" placeholder="输入 sk-... 密钥">
+            <textarea id="set-api-key-plain" rows="1" class="paper-textarea auto-grow mono-field hidden" data-singleline="1" placeholder="输入 sk-... 密钥">${esc(state.settings.apiKey || '')}</textarea>
             <button type="button" class="outline-btn" id="btn-toggle-key-vis">显示</button>
           </div>
         </div>
 
         <div>
           <label class="field-label" for="set-model">模型</label>
-          <input type="text" id="set-model" class="paper-input" value="${esc(state.settings.model || providerCfg.defaultModel)}" placeholder="deepseek-chat">
+          <textarea id="set-model" rows="1" class="paper-textarea auto-grow" data-singleline="1" placeholder="deepseek-chat">${esc(state.settings.model || providerCfg.defaultModel)}</textarea>
           <div class="chip-flow" id="set-model-presets" style="margin-top:8px;"></div>
         </div>
 
         <div>
           <label class="field-label" for="set-api-base">接口地址</label>
-          <textarea id="set-api-base" rows="1" class="paper-textarea auto-grow" placeholder="https://api.deepseek.com/chat/completions">${esc(state.settings.apiBaseUrl || providerCfg.defaultBaseUrl)}</textarea>
+          <textarea id="set-api-base" rows="1" class="paper-textarea auto-grow mono-field" data-singleline="1" placeholder="https://api.deepseek.com/chat/completions">${esc(state.settings.apiBaseUrl || providerCfg.defaultBaseUrl)}</textarea>
         </div>
 
         <button type="button" class="primary-btn" id="btn-test-direct">测试直连</button>
@@ -1215,11 +1250,17 @@ function openSettingsSheet() {
 
     initAutoGrow(body);
 
+    const keyPwd = document.getElementById('set-api-key');
+    const keyPlain = document.getElementById('set-api-key-plain');
+    const modelEl = document.getElementById('set-model');
+    const baseEl = document.getElementById('set-api-base');
+
     const syncSettings = () => {
       state.settings.provider = document.getElementById('set-provider').value;
-      state.settings.apiKey = document.getElementById('set-api-key').value.trim();
-      state.settings.model = document.getElementById('set-model').value.trim() || 'deepseek-chat';
-      state.settings.apiBaseUrl = document.getElementById('set-api-base').value.trim();
+      const activeKeyVal = keyPlain.classList.contains('hidden') ? keyPwd.value : keyPlain.value;
+      state.settings.apiKey = activeKeyVal.trim();
+      state.settings.model = modelEl.value.trim() || 'deepseek-chat';
+      state.settings.apiBaseUrl = baseEl.value.trim();
       saveState(state);
       updateApiStatusUI();
     };
@@ -1232,7 +1273,8 @@ function openSettingsSheet() {
       box.querySelectorAll('[data-preset-model]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const m = btn.getAttribute('data-preset-model');
-          document.getElementById('set-model').value = m;
+          modelEl.value = m;
+          autoResizeTextarea(modelEl);
           syncSettings();
           renderModelPresets(cfg);
         });
@@ -1244,10 +1286,10 @@ function openSettingsSheet() {
       state.settings.provider = cfg.id;
       state.settings.apiBaseUrl = cfg.defaultBaseUrl;
       state.settings.model = cfg.defaultModel;
-      const baseTa = document.getElementById('set-api-base');
-      baseTa.value = cfg.defaultBaseUrl;
-      autoResizeTextarea(baseTa);
-      document.getElementById('set-model').value = cfg.defaultModel;
+      baseEl.value = cfg.defaultBaseUrl;
+      modelEl.value = cfg.defaultModel;
+      autoResizeTextarea(baseEl);
+      autoResizeTextarea(modelEl);
       saveState(state);
       updateApiStatusUI();
       renderModelPresets(cfg);
@@ -1255,17 +1297,43 @@ function openSettingsSheet() {
 
     renderModelPresets(providerCfg);
 
-    ['set-api-key', 'set-model', 'set-api-base'].forEach((id) => {
-      const el = document.getElementById(id);
+    keyPwd.addEventListener('input', () => {
+      keyPlain.value = keyPwd.value;
+      syncSettings();
+    });
+    keyPwd.addEventListener('change', () => {
+      keyPlain.value = keyPwd.value;
+      syncSettings();
+    });
+    keyPlain.addEventListener('input', () => {
+      keyPwd.value = keyPlain.value;
+      syncSettings();
+    });
+    keyPlain.addEventListener('change', () => {
+      keyPwd.value = keyPlain.value;
+      syncSettings();
+    });
+
+    [modelEl, baseEl].forEach((el) => {
       el.addEventListener('input', syncSettings);
       el.addEventListener('change', syncSettings);
     });
 
     document.getElementById('btn-toggle-key-vis').addEventListener('click', (e) => {
-      const inp = document.getElementById('set-api-key');
-      const isPwd = inp.type === 'password';
-      inp.type = isPwd ? 'text' : 'password';
-      e.currentTarget.textContent = isPwd ? '隐藏' : '显示';
+      const showingPlain = !keyPlain.classList.contains('hidden');
+      if (showingPlain) {
+        keyPwd.value = keyPlain.value;
+        keyPlain.classList.add('hidden');
+        keyPwd.classList.remove('hidden');
+        e.currentTarget.textContent = '显示';
+      } else {
+        keyPlain.value = keyPwd.value;
+        keyPwd.classList.add('hidden');
+        keyPlain.classList.remove('hidden');
+        autoResizeTextarea(keyPlain);
+        requestAnimationFrame(() => autoResizeTextarea(keyPlain));
+        e.currentTarget.textContent = '隐藏';
+      }
     });
 
     document.getElementById('btn-test-direct').addEventListener('click', async () => {
@@ -1418,18 +1486,8 @@ async function handleLocateAndRefresh() {
 async function refreshPartnerBoardAndWeather() {
   const partner = getActiveProfile(state);
   const partnerCity = normalizeCityName(partner.city || state.myProfile.city || '赣州');
-  try {
-    const board = await fetchCityBillboard(partnerCity);
-    state.localIntelCache.cityBoardUpdatedAt = board.updatedAt;
-    state.localIntelCache.cityBoardSource = board.source;
-    state.localIntelCache.cityBoardCity = partnerCity;
-    state.localIntelCache.cityBoardItems = board.items;
-    saveState(state);
-    renderDailyHeaderContext();
-    renderLocalView();
-  } catch {
-    // Ignore silently
-  }
+  renderDailyHeaderContext();
+  renderLocalView();
 
   if (partnerCity !== normalizeCityName(state.myProfile.city)) {
     const coords = partner.lat && partner.lon ? { lat: partner.lat, lon: partner.lon } : resolveCityCoords(partnerCity);
@@ -1473,14 +1531,8 @@ async function handleRefreshIntel(options = {}) {
     state.localIntelCache = {
       ...state.localIntelCache,
       ...fresh,
-      cityBoardItems:
-        fresh.cityBoardItems.length > 0
-          ? fresh.cityBoardItems
-          : state.localIntelCache.cityBoardCity === partnerCity
-            ? state.localIntelCache.cityBoardItems || []
-            : [],
+      cityBoards: state.localIntelCache.cityBoards || {},
       pinnedHotspots: state.localIntelCache.pinnedHotspots || [],
-      customHotspotsByCity: state.localIntelCache.customHotspotsByCity || {},
     };
     saveState(state);
     renderDailyHeaderContext();
@@ -1670,7 +1722,9 @@ function switchTab(tabId) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
   });
-  initAutoGrow(document.getElementById(tabId) || document);
+  const pane = document.getElementById(tabId) || document;
+  initAutoGrow(pane);
+  requestAnimationFrame(() => initAutoGrow(pane));
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -1751,8 +1805,13 @@ function bindEvents() {
     const isHidden = prefsBody.classList.toggle('hidden');
     prefsBtn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
     document.getElementById('prefs-chevron').style.transform = isHidden ? 'none' : 'rotate(180deg)';
-    if (!isHidden) initAutoGrow(prefsBody);
+    if (!isHidden) {
+      initAutoGrow(prefsBody);
+      requestAnimationFrame(() => initAutoGrow(prefsBody));
+    }
   });
+
+  window.addEventListener('resize', () => initAutoGrow(document), { passive: true });
 
   document.querySelectorAll('#scope-tabs .text-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1793,23 +1852,73 @@ function bindEvents() {
   document.getElementById('btn-pick-partner-city').addEventListener('click', () => openCityPickerSheet('partner'));
   document.getElementById('btn-refresh-intel').addEventListener('click', () => handleRefreshIntel());
 
-  document.getElementById('btn-add-custom-hotspot').addEventListener('click', () => {
-    const inp = document.getElementById('custom-hotspot-input');
-    const cleaned = cleanPastedDouyinText(inp.value);
-    if (!cleaned) {
-      showToast('请先输入热词');
-      return;
-    }
+  function importBoardFromText(rawText, mode = 'auto') {
     const partnerCity = normalizeCityName(getActiveProfile(state).city || state.myProfile.city || '赣州');
-    state.localIntelCache.customHotspotsByCity = state.localIntelCache.customHotspotsByCity || {};
-    const list = state.localIntelCache.customHotspotsByCity[partnerCity] || [];
-    if (!list.includes(cleaned)) list.unshift(cleaned);
-    state.localIntelCache.customHotspotsByCity[partnerCity] = list;
-    inp.value = '';
-    autoResizeTextarea(inp);
+    const parsed = parseDouyinCityBoardText(rawText, partnerCity);
+    if (parsed.length === 0) {
+      showToast('未识别到有效热词，请核对后重试');
+      return false;
+    }
+
+    state.localIntelCache.cityBoards = state.localIntelCache.cityBoards || {};
+    const existing = state.localIntelCache.cityBoards[partnerCity]?.items || [];
+    const nowIso = new Date().toISOString();
+
+    if (mode === 'replace' || parsed.length >= 3) {
+      state.localIntelCache.cityBoards[partnerCity] = {
+        updatedAt: nowIso,
+        items: parsed.slice(0, 20),
+      };
+      showToast(`已换新「${partnerCity}市榜」（${parsed.length} 条）`);
+    } else {
+      const seen = new Set(parsed.map((x) => x.title));
+      const merged = [...parsed, ...existing.filter((x) => !seen.has(x.title))].slice(0, 20);
+      state.localIntelCache.cityBoards[partnerCity] = {
+        updatedAt: nowIso,
+        items: merged,
+      };
+      showToast(`已记入${partnerCity}市榜`);
+    }
+
+    markProfileMutated();
     saveState(state);
     renderLocalView();
-    showToast(`已记入${partnerCity}市榜`);
+    renderStaleIndicator();
+    return true;
+  }
+
+  document.getElementById('btn-paste-clipboard-board').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        showToast('剪贴板为空，请先去抖音拷贝市榜文字');
+        return;
+      }
+      importBoardFromText(text, 'replace');
+    } catch {
+      showToast('请长按下方输入框粘贴，再点「记入」');
+      document.getElementById('custom-hotspot-input').focus();
+    }
+  });
+
+  document.getElementById('btn-clear-city-board').addEventListener('click', () => {
+    const partnerCity = normalizeCityName(getActiveProfile(state).city || state.myProfile.city || '赣州');
+    if (state.localIntelCache.cityBoards?.[partnerCity]) {
+      delete state.localIntelCache.cityBoards[partnerCity];
+      markProfileMutated();
+      saveState(state);
+      renderLocalView();
+      renderStaleIndicator();
+      showToast(`已清空${partnerCity}市榜`);
+    }
+  });
+
+  document.getElementById('btn-add-custom-hotspot').addEventListener('click', () => {
+    const inp = document.getElementById('custom-hotspot-input');
+    if (importBoardFromText(inp.value, 'auto')) {
+      inp.value = '';
+      autoResizeTextarea(inp);
+    }
   });
 
   document.getElementById('btn-add-custom-spot').addEventListener('click', () => {

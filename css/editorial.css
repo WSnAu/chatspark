@@ -545,16 +545,22 @@ a {
 
 .ink-chip {
   min-height: 44px;
-  padding: 0 14px;
+  max-width: 100%;
+  padding: 8px 14px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: var(--bg-paper);
   font-size: 14px;
+  line-height: 1.4;
   color: var(--ink-secondary);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .ink-chip.active {
@@ -568,15 +574,17 @@ a {
 .paper-input,
 .paper-textarea,
 .paper-select {
+  display: block;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 46px;
   padding: 10px 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-md);
   background: var(--bg-paper);
   color: var(--ink-primary);
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1.5;
   outline: none;
   transition: border-color 0.15s ease;
   user-select: text;
@@ -594,19 +602,29 @@ a {
 
 .paper-textarea {
   resize: vertical;
-  line-height: 1.55;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 
 .paper-textarea.auto-grow {
-  min-height: 44px;
-  max-height: 150px;
-  overflow-y: auto;
+  min-height: 46px;
+  overflow-y: hidden;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   resize: none;
   line-height: 1.5;
+}
+
+.mono-field {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .paper-input:focus,
@@ -696,6 +714,10 @@ a {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.inline-row.align-end {
+  align-items: flex-end;
 }
 
 .inline-row > .paper-input,
@@ -1017,6 +1039,14 @@ a {
   line-height: 1.5;
 }
 
+.reply-option-row span {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .child-branch-box {
   margin-top: 12px;
   padding: 12px;
@@ -1151,6 +1181,13 @@ a {
   border-bottom: none;
 }
 
+.hook-text {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.45;
+}
+
 .hook-item.used .hook-text {
   text-decoration: line-through;
   color: var(--ink-muted);
@@ -1225,10 +1262,13 @@ a {
 }
 
 .hot-row-title {
+  display: block;
   font-size: 15px;
   font-weight: 500;
   line-height: 1.4;
   color: var(--ink-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .hot-row-meta {

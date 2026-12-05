@@ -183,12 +183,8 @@ export function createDefaultState() {
       partnerWeatherCityKey: '',
       partnerPlaces: [],
       partnerPlacesSource: '',
-      cityBoardUpdatedAt: '',
-      cityBoardSource: '',
-      cityBoardCity: '',
-      cityBoardItems: [],
+      cityBoards: {},
       pinnedHotspots: [],
-      customHotspotsByCity: {},
     },
   };
 }
@@ -223,15 +219,36 @@ function deepMergeDefaults(raw) {
   }));
 
   const rawIntel = raw.localIntelCache || {};
-  const customByCity =
-    rawIntel.customHotspotsByCity && typeof rawIntel.customHotspotsByCity === 'object'
-      ? { ...rawIntel.customHotspotsByCity }
-      : {};
+  const cityBoards =
+    rawIntel.cityBoards && typeof rawIntel.cityBoards === 'object' ? { ...rawIntel.cityBoards } : {};
+
+  // Migrate legacy customHotspotsByCity / customHotspots into cityBoards
+  if (rawIntel.customHotspotsByCity && typeof rawIntel.customHotspotsByCity === 'object') {
+    for (const [city, arr] of Object.entries(rawIntel.customHotspotsByCity)) {
+      if (!Array.isArray(arr) || arr.length === 0) continue;
+      const existing = cityBoards[city]?.items || [];
+      const seen = new Set(existing.map((x) => x.title));
+      const merged = [
+        ...arr.filter((t) => t && !seen.has(t)).map((title) => ({ title, hotValue: '' })),
+        ...existing,
+      ];
+      cityBoards[city] = {
+        updatedAt: cityBoards[city]?.updatedAt || new Date().toISOString(),
+        items: merged.slice(0, 20),
+      };
+    }
+  }
   if (Array.isArray(rawIntel.customHotspots) && rawIntel.customHotspots.length > 0) {
     const fallbackCity = myProfile.city || '赣州';
-    customByCity[fallbackCity] = Array.from(
-      new Set([...(customByCity[fallbackCity] || []), ...rawIntel.customHotspots])
-    );
+    const existing = cityBoards[fallbackCity]?.items || [];
+    const seen = new Set(existing.map((x) => x.title));
+    cityBoards[fallbackCity] = {
+      updatedAt: cityBoards[fallbackCity]?.updatedAt || new Date().toISOString(),
+      items: [
+        ...rawIntel.customHotspots.filter((t) => t && !seen.has(t)).map((title) => ({ title, hotValue: '' })),
+        ...existing,
+      ].slice(0, 20),
+    };
   }
 
   return {
@@ -245,19 +262,18 @@ function deepMergeDefaults(raw) {
     dailyTopics: { ...def.dailyTopics, ...(raw.dailyTopics || {}) },
     topicTrees: Array.isArray(raw.topicTrees) ? raw.topicTrees : [],
     localIntelCache: {
-      ...def.localIntelCache,
-      ...rawIntel,
       myWeather: rawIntel.myWeather || rawIntel.weather || null,
+      myWeatherCityKey: rawIntel.myWeatherCityKey || '',
       partnerWeather: rawIntel.partnerWeather || null,
+      partnerWeatherCityKey: rawIntel.partnerWeatherCityKey || '',
       partnerPlaces: Array.isArray(rawIntel.partnerPlaces)
         ? rawIntel.partnerPlaces
         : Array.isArray(rawIntel.places)
           ? rawIntel.places
           : [],
       partnerPlacesSource: rawIntel.partnerPlacesSource || rawIntel.placesSource || '',
-      cityBoardItems: Array.isArray(rawIntel.cityBoardItems) ? rawIntel.cityBoardItems : [],
+      cityBoards,
       pinnedHotspots: Array.isArray(rawIntel.pinnedHotspots) ? rawIntel.pinnedHotspots : [],
-      customHotspotsByCity: customByCity,
     },
   };
 }

@@ -42,13 +42,10 @@ function formatContextSummary(myProfile, partner, localIntel) {
     ...(localIntel?.partnerPlaces || []).slice(0, 8).map((p) => `${p.name}（${partnerCity}${p.category}）`),
   ];
 
-  // Strictly use partner's city-level board & custom hotspots
-  const customCityHot = (localIntel?.customHotspotsByCity?.[partnerCity] || []).map(
-    (h) => `${h}（用户从抖音${partnerCity}榜记入）`
-  );
+  // Strictly use partner's imported Douyin city board & pinned items
   const pinnedHot = localIntel?.pinnedHotspots || [];
-  const cityBoardTitles = (localIntel?.cityBoardItems || []).slice(0, 6).map((h) => h.title);
-  const cityHotspots = Array.from(new Set([...customCityHot, ...pinnedHot, ...cityBoardTitles])).slice(0, 8);
+  const boardItems = (localIntel?.cityBoards?.[partnerCity]?.items || []).slice(0, 8).map((h) => h.title);
+  const cityHotspots = Array.from(new Set([...pinnedHot, ...boardItems])).slice(0, 8);
 
   const myChanges = (myProfile.changeLog || []).slice(0, 5).map((c) => `[${c.time}] ${c.text}`);
   const partnerChanges = (partner.changeLog || []).slice(0, 8).map((c) => `[${c.time}] ${c.text}`);
@@ -292,12 +289,11 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
       ? `${partnerCity}今天 ${partnerW.currentTemp}°C（${partnerW.currentDesc}）`
       : `${partnerCity}这几天早晚有点微凉`;
 
-  const customCityHot = localIntel?.customHotspotsByCity?.[partnerCity] || [];
+  const boardItems = localIntel?.cityBoards?.[partnerCity]?.items || [];
   const firstHotspot =
-    customCityHot[0] ||
     localIntel?.pinnedHotspots?.[0] ||
-    localIntel?.cityBoardItems?.[0]?.title ||
-    `${partnerCity}周末美食夜市`;
+    boardItems[0]?.title ||
+    `${partnerCity}周末街区美食`;
 
   const pendingHook = (partner.hooks || []).find((h) => h.status === 'pending');
   const latestChange = partner.changeLog?.[0]?.text || myProfile.changeLog?.[0]?.text || '';

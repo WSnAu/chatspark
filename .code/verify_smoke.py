@@ -1,17 +1,13 @@
-# 语桥 ChatSpark — 自动化冒烟验证脚本（市级热榜、双城位置、资料变更追踪、去 AI 味 UI）
+# 语桥 ChatSpark — 自动化冒烟验证脚本（真实抖音市榜导入、双城气象、去 AI 味 UI）
 import json
 import os
 import re
-import sys
 from PIL import Image
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT_DIR, ".code"))
-
-import fetch_douyin_hot  # noqa: E402
 
 
-def assert_third_party_removed():
+def assert_third_party_and_fake_news_removed():
     forbidden_paths = [
         "api/proxy.js",
         "api",
@@ -25,11 +21,15 @@ def assert_third_party_removed():
         ".assetsignore",
         ".env.example",
         "css/apple-design.css",
+        ".code/fetch_douyin_hot.py",
+        ".github/workflows/update-douyin-hot.yml",
+        "data/douyin-hot.json",
+        "data",
     ]
     for rel in forbidden_paths:
         path = os.path.join(ROOT_DIR, rel)
-        assert not os.path.exists(path), f"Third-party/legacy artifact still exists: {rel}"
-    print("[PASS] Zero third-party hosting / proxy / legacy CSS files remain")
+        assert not os.path.exists(path), f"Removed artifact still exists: {rel}"
+    print("[PASS] Zero third-party hosting / legacy CSS / fake news fetcher files remain")
 
 
 def assert_files_and_icons():
@@ -41,9 +41,6 @@ def assert_files_and_icons():
         ".gitignore",
         "README.md",
         ".github/workflows/deploy-pages.yml",
-        ".github/workflows/update-douyin-hot.yml",
-        ".code/fetch_douyin_hot.py",
-        "data/douyin-hot.json",
         "css/editorial.css",
         "js/storage.js",
         "js/local-intel.js",
@@ -89,13 +86,14 @@ def assert_editorial_ui_and_pwa_audit():
         "btn-pick-my-city",
         "btn-pick-partner-city",
         "city-board-heading",
+        "snssdk1128://search",
+        "btn-paste-clipboard-board",
     ):
         assert token in html, f"index.html missing token: {token}"
 
     assert 'href="/' not in html and 'src="/' not in html, "index.html contains root-absolute asset paths"
-    # Confirm old AI-style explanatory labels and national hotlist tabs were removed
-    for removed in ("data-hot-tab", "私人备忘与记忆小事", "气候 · 抖音本地热点 · 真实去处", "每日定时同步 · 可选用融入开场"):
-        assert removed not in html, f"index.html still contains removed AI-style clutter: {removed}"
+    for removed in ("data-hot-tab", "私人备忘与记忆小事", "气候 · 抖音本地热点 · 真实去处"):
+        assert removed not in html, f"index.html still contains removed clutter: {removed}"
 
     emoji_re = re.compile(r"[\U0001F300-\U0001FAFF]")
     assert not emoji_re.search(html), "index.html still contains decorative emoji"
@@ -111,6 +109,8 @@ def assert_editorial_ui_and_pwa_audit():
         "overflow-x: auto",
         "touch-action: pan-x pan-y",
         ".paper-textarea.auto-grow",
+        "font-size: 16px;",
+        "overflow-wrap: anywhere;",
         "--font-serif:",
         "#F5F2EB",
         "#B84A39",
@@ -122,6 +122,7 @@ def assert_editorial_ui_and_pwa_audit():
             content = fh.read()
         assert "/api/proxy" not in content, f"{rel} still references /api/proxy"
         assert "restapi.amap.com" not in content, f"{rel} still references restapi.amap.com"
+        assert "douyin-hot.json" not in content, f"{rel} still references removed douyin-hot.json"
         assert not emoji_re.search(content), f"{rel} still contains decorative emoji"
 
     with open(os.path.join(ROOT_DIR, "js/storage.js"), "r", encoding="utf-8") as fh:
@@ -129,7 +130,11 @@ def assert_editorial_ui_and_pwa_audit():
     for sym in ("diffMyProfile", "diffPartnerProfile", "recordChangeLog"):
         assert f"export function {sym}" in storage_js, f"js/storage.js missing export {sym}"
 
-    print("[PASS] Editorial UI audit, input scroll/auto-grow CSS, dual-city & changelog checks")
+    with open(os.path.join(ROOT_DIR, "js/local-intel.js"), "r", encoding="utf-8") as fh:
+        intel_js = fh.read()
+    assert "export function parseDouyinCityBoardText" in intel_js, "js/local-intel.js missing parseDouyinCityBoardText"
+
+    print("[PASS] Editorial UI audit, Douyin App launch, OCR board parser & zero-proxy JS checks")
 
 
 def assert_es_modules_and_syntax():
@@ -152,40 +157,11 @@ def assert_es_modules_and_syntax():
     print("[PASS] ES module import/export graph integrity")
 
 
-def assert_douyin_hotspot_pipeline():
-    with open(os.path.join(ROOT_DIR, "data/douyin-hot.json"), "r", encoding="utf-8") as fh:
-        snapshot = json.load(fh)
-    assert "national" not in snapshot, "data/douyin-hot.json should not contain national search leaderboard"
-    assert isinstance(snapshot.get("cities", {}).get("赣州"), list) and len(snapshot["cities"]["赣州"]) >= 1
-
-    cleaned_title = fetch_douyin_hot.clean_city_headline("#超话# 赣州江南宋城夜游 @某用户 - 凤凰网江西")
-    assert "#" not in cleaned_title and "@" not in cleaned_title and "凤凰网" not in cleaned_title
-    assert "赣州江南宋城夜游" in cleaned_title
-
-    sample_raw = [
-        {"title": "赣州章贡区夜市美食打卡 - 某媒体"},
-        {"title": "某地发生严重车祸多人遇难"},
-        {"title": "赣州章贡区夜市美食打卡 - 某媒体"},
-        {"title": "市委书记主持召开工作会议"},
-    ]
-    cleaned = fetch_douyin_hot.normalize_city_items(sample_raw, "赣州")
-    assert len(cleaned) == 1, f"Expected 1 cleaned city item, got {cleaned}"
-    assert cleaned[0]["tag"] == "市榜"
-
-    dy_matched = fetch_douyin_hot.filter_douyin_for_city(
-        [{"word": "冷都女妆容"}, {"word": "赣南脐橙采摘季来了"}],
-        "赣州",
-    )
-    assert len(dy_matched) == 1 and "赣南脐橙" in dy_matched[0]["title"]
-    print("[PASS] City-level billboard schema, headline cleaner & safety filter")
-
-
 def main():
-    assert_third_party_removed()
+    assert_third_party_and_fake_news_removed()
     assert_files_and_icons()
     assert_editorial_ui_and_pwa_audit()
     assert_es_modules_and_syntax()
-    assert_douyin_hotspot_pipeline()
     print("ALL SMOKE CHECKS PASSED.")
 
 

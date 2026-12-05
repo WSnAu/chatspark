@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chatspark-editorial-v3.2.0';
+const CACHE_NAME = 'chatspark-editorial-v3.3.2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,7 +9,6 @@ const APP_SHELL = [
   './js/prompts.js',
   './js/llm.js',
   './js/app.js',
-  './data/douyin-hot.json',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
