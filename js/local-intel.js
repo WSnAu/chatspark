@@ -609,27 +609,70 @@ async function fetchRecentCityNews(query, maxAgeDays = 60, limit = 8) {
   return out;
 }
 
+const LOCAL_OFFICIAL_ACCOUNTS = {
+  赣州: ['赣州发布', '赣州文旅', '赣南红', '章贡发布', '赣州大剧院'],
+  南昌: ['南昌发布', '南昌文旅', '天下英雄城'],
+  九江: ['九江发布', '九江文旅'],
+  吉安: ['吉安发布', '吉安文旅'],
+  抚州: ['抚州发布', '抚州文旅'],
+  上饶: ['上饶发布', '上饶文旅'],
+  景德镇: ['景德镇发布', '景德镇文旅', '陶溪川'],
+  杭州: ['杭州发布', '杭州文广旅游发布'],
+  上海: ['上海发布', '乐游上海'],
+  北京: ['北京发布', '文旅北京'],
+  广州: ['中国广州发布', '广州市文化广电旅游局'],
+  深圳: ['深圳发布', '文旅深圳'],
+  成都: ['成都发布', '文旅成都'],
+  重庆: ['重庆发布', '重庆文旅'],
+  武汉: ['武汉发布', '武汉市文化和旅游局'],
+  长沙: ['长沙发布', '文旅长沙'],
+  南京: ['南京发布', '南京文旅'],
+  苏州: ['苏州发布', '好玩苏州'],
+  厦门: ['厦门发布', '厦门文旅'],
+  福州: ['福州发布', '遇见福州'],
+  西安: ['西安发布', '西安文旅之声'],
+  青岛: ['青岛发布', '青岛市文化和旅游局'],
+  合肥: ['合肥发布', '合肥文旅'],
+  宁波: ['宁波发布', '宁波文旅'],
+  珠海: ['珠海发布', '珠海文旅'],
+};
+
+export function getTargetOfficialSources(cityName) {
+  const city = normalizeCityName(cityName || '赣州');
+  const local = LOCAL_OFFICIAL_ACCOUNTS[city] || [`${city}发布`, `${city}文旅`, `${city}广播电视台`];
+  return {
+    national: ['人民日报', '新华社', '央视新闻', '澎湃新闻', '三联生活周刊'],
+    local,
+  };
+}
+
 export async function fetchLiveHotFeeds(cityName, { includeCityNews = true } = {}) {
   const city = normalizeCityName(cityName || '赣州');
-  const [baidu, weibo, douyin, cityNews, cityShowsA, cityShowsB] = await Promise.all([
+  const [baidu, weibo, douyin, cityNewsMain, cityNewsOfficial, cityShowsA, cityShowsB] = await Promise.all([
     fetchPlatformHot('https://v2.xxapi.cn/api/baiduhot', 'https://60s.viki.moe/v2/baidu/hot', 12),
     fetchPlatformHot('https://v2.xxapi.cn/api/weibohot', 'https://60s.viki.moe/v2/weibo', 12),
     fetchPlatformHot('https://v2.xxapi.cn/api/douyinhot', 'https://60s.viki.moe/v2/douyin', 12),
-    includeCityNews ? fetchRecentCityNews(city, 60, 8) : Promise.resolve([]),
+    includeCityNews ? fetchRecentCityNews(city, 60, 6) : Promise.resolve([]),
+    includeCityNews ? fetchRecentCityNews(`${city}发布 ${city}文旅`, 45, 6) : Promise.resolve([]),
     includeCityNews ? fetchRecentCityNews(`${city} 演唱会 音乐节`, 75, 6) : Promise.resolve([]),
-    includeCityNews ? fetchRecentCityNews(`${city} 演出`, 60, 6) : Promise.resolve([]),
+    includeCityNews ? fetchRecentCityNews(`${city} 文旅 演出`, 60, 6) : Promise.resolve([]),
   ]);
 
-  const showSeen = new Set();
-  const mergedShows = [];
-  for (const line of [...cityShowsA, ...cityShowsB]) {
-    const key = line.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '');
-    if (!key || showSeen.has(key)) continue;
-    showSeen.add(key);
-    mergedShows.push(line);
-  }
-  mergedShows.sort((a, b) => b.slice(1, 11).localeCompare(a.slice(1, 11)));
-  const cityShows = mergedShows.slice(0, 8);
+  const mergeDatedLines = (lists, maxCount) => {
+    const seen = new Set();
+    const merged = [];
+    for (const line of lists.flat()) {
+      const key = line.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '');
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(line);
+    }
+    merged.sort((a, b) => b.slice(1, 11).localeCompare(a.slice(1, 11)));
+    return merged.slice(0, maxCount);
+  };
+
+  const cityNews = mergeDatedLines([cityNewsOfficial, cityNewsMain], 8);
+  const cityShows = mergeDatedLines([cityShowsA, cityShowsB], 8);
 
   const totalCount = baidu.length + weibo.length + douyin.length + cityNews.length + cityShows.length;
   return {

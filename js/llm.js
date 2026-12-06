@@ -209,7 +209,7 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens, en
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(enableWebSearch ? 65000 : 45000),
+      signal: AbortSignal.timeout(enableWebSearch ? 75000 : 45000),
     });
   } catch (err) {
     if (err.name === 'TimeoutError') throw new Error('请求超时，请检查手机网络后再试');
@@ -259,7 +259,7 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
   }
   if (searchType === 'dashscope') {
     payload.enable_search = true;
-    payload.search_options = { forced_search: true, search_strategy: 'turbo' };
+    payload.search_options = { forced_search: true, search_strategy: 'max' };
   } else if (searchType === 'zhipu') {
     payload.tools = [{ type: 'web_search', web_search: { enable: true, search_result: false } }];
   }
@@ -274,7 +274,7 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify(bodyObj),
-        signal: AbortSignal.timeout(searchType !== 'none' ? 65000 : 45000),
+        signal: AbortSignal.timeout(searchType !== 'none' ? 75000 : 45000),
       });
     } catch (err) {
       if (err.name === 'TimeoutError') {
