@@ -350,3 +350,106 @@ export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
     partnerPlacesSource: poiRes.status === 'fulfilled' ? poiRes.value.source : '',
   };
 }
+
+async function fetchJsonSoft(url, timeoutMs = 6500) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function extractTitlesFromFeed(json, limit = 12) {
+  const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.list) ? json.list : [];
+  const seen = new Set();
+  const out = [];
+  for (const it of list) {
+    const title = String(it?.title || it?.word || '').trim().replace(/\s+/g, ' ');
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    const desc = String(it?.desc || '').trim().replace(/\s+/g, ' ');
+    const line = desc && desc !== title ? `${title}（${desc.slice(0, 32)}）` : title;
+    out.push(line);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function fetchPlatformHot(primaryUrl, fallbackUrl, limit = 12) {
+  const primary = await fetchJsonSoft(primaryUrl);
+  const first = extractTitlesFromFeed(primary, limit);
+  if (first.length > 0) return first;
+  if (!fallbackUrl) return [];
+  const fallback = await fetchJsonSoft(fallbackUrl);
+  return extractTitlesFromFeed(fallback, limit);
+}
+
+async function fetchRecentCityNews(query, maxAgeDays = 60, limit = 8) {
+  const rssUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
+  const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
+  const json = await fetchJsonSoft(apiUrl, 7500);
+  const raw = Array.isArray(json?.items) ? json.items : [];
+  const now = Date.now();
+  const maxAgeMs = maxAgeDays * 86400000;
+  const maxFutureMs = 7 * 86400000;
+
+  const parsed = [];
+  for (const it of raw) {
+    const rawDate = String(it?.pubDate || '').trim();
+    const ts = Date.parse(rawDate.includes('T') ? rawDate : rawDate.replace(' ', 'T'));
+    if (!Number.isFinite(ts)) continue;
+    if (now - ts > maxAgeMs || ts - now > maxFutureMs) continue;
+    const title = String(it?.title || '').trim().replace(/\s+/g, ' ');
+    if (!title) continue;
+    const d = new Date(ts);
+    const dateTag = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    parsed.push({ ts, title, formatted: `[${dateTag}] ${title}` });
+  }
+
+  parsed.sort((a, b) => b.ts - a.ts);
+  const seen = new Set();
+  const out = [];
+  for (const item of parsed) {
+    if (seen.has(item.title)) continue;
+    seen.add(item.title);
+    out.push(item.formatted);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export async function fetchLiveHotFeeds(cityName) {
+  const city = normalizeCityName(cityName || '赣州');
+  const [baidu, weibo, douyin, cityNews, cityShowsA, cityShowsB] = await Promise.all([
+    fetchPlatformHot('https://v2.xxapi.cn/api/baiduhot', 'https://60s.viki.moe/v2/baidu/hot', 12),
+    fetchPlatformHot('https://v2.xxapi.cn/api/weibohot', 'https://60s.viki.moe/v2/weibo', 12),
+    fetchPlatformHot('https://v2.xxapi.cn/api/douyinhot', 'https://60s.viki.moe/v2/douyin', 12),
+    fetchRecentCityNews(city, 60, 8),
+    fetchRecentCityNews(`${city} 演唱会 音乐节`, 75, 6),
+    fetchRecentCityNews(`${city} 演出`, 60, 6),
+  ]);
+
+  const showSeen = new Set();
+  const mergedShows = [];
+  for (const line of [...cityShowsA, ...cityShowsB]) {
+    const key = line.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '');
+    if (!key || showSeen.has(key)) continue;
+    showSeen.add(key);
+    mergedShows.push(line);
+  }
+  mergedShows.sort((a, b) => b.slice(1, 11).localeCompare(a.slice(1, 11)));
+  const cityShows = mergedShows.slice(0, 8);
+
+  const totalCount = baidu.length + weibo.length + douyin.length + cityNews.length + cityShows.length;
+  return {
+    baidu,
+    weibo,
+    douyin,
+    cityNews,
+    cityShows,
+    totalCount,
+    fetchedAt: new Date().toISOString(),
+  };
+}

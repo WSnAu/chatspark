@@ -18,6 +18,7 @@ import {
   CHINA_PRESET_CITIES,
   buildDouyinSearchUrl,
   buildWeatherContrast,
+  fetchLiveHotFeeds,
   fetchLocalWeatherDelta,
   geocodeCity,
   locateCurrentDevice,
@@ -1865,13 +1866,17 @@ async function handleRefreshCityBoard() {
   try {
     let items;
     if (hasApiKey()) {
+      if (label) label.textContent = '抓取热榜...';
+      const liveFeeds = await fetchLiveHotFeeds(partnerCity);
+      if (label) label.textContent = '整理中...';
       const messages = buildCityHotBoardPrompt({
         myProfile: state.myProfile,
         partner,
         localIntel: state.localIntelCache,
+        liveFeeds,
         excludeTitles,
       });
-      const res = await callLLM({ messages, settings: state.settings, temperature: 0.85, maxTokens: 1600 });
+      const res = await callLLM({ messages, settings: state.settings, temperature: 0.7, maxTokens: 1600 });
       const rawItems = Array.isArray(res?.items) ? res.items : [];
       const seen = new Set();
       items = rawItems
@@ -1888,7 +1893,7 @@ async function handleRefreshCityBoard() {
         })
         .slice(0, 10);
       if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
-      showToast(`已整理 ${items.length} 条国内与${partnerCity}热榜`);
+      showToast(liveFeeds?.totalCount > 0 ? `已结合实时热榜整理 ${items.length} 条热榜` : `已整理 ${items.length} 条国内与${partnerCity}热榜`);
     } else {
       const partnerWeather =
         partnerCity === myCity ? state.localIntelCache.myWeather : state.localIntelCache.partnerWeather;
