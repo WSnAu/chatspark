@@ -471,6 +471,133 @@ async function callOpenAIDirect({
   return { content, searchResults: Array.isArray(searchResults) ? searchResults : [] };
 }
 
+async function callDashScopeNativeDirect({
+  messages,
+  settings,
+  temperature,
+  maxTokens,
+  stream = false,
+  onPartialText = null,
+}) {
+  const apiKey = (settings.apiKey || '').trim();
+  const model = (settings.model || 'qwen-plus').trim();
+  const isStreaming = Boolean(stream && typeof onPartialText === 'function');
+  const endpoint = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation';
+
+  const payload = {
+    model,
+    input: { messages },
+    parameters: {
+      result_format: 'message',
+      incremental_output: isStreaming,
+      temperature,
+      max_tokens: maxTokens,
+      enable_search: true,
+      search_options: {
+        forced_search: true,
+        search_strategy: 'turbo',
+        enable_source: true,
+      },
+    },
+  };
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (isStreaming) {
+    headers['X-DashScope-SSE'] = 'enable';
+  }
+
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(75000),
+    });
+  } catch (err) {
+    if (err.name === 'TimeoutError') {
+      throw new Error('请求超时，请检查手机网络或稍后再试');
+    }
+    throw new Error('无法连接阿里云百炼联网接口，请检查网络后再试');
+  }
+
+  if (res.ok && isStreaming && res.body && typeof res.body.getReader === 'function') {
+    const contentType = String(res.headers.get('content-type') || '');
+    if (contentType.includes('text/event-stream') || !contentType.includes('application/json')) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullContent = '';
+      let searchResults = [];
+      let lastEmit = 0;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(dataStr);
+            const sr = chunk?.output?.search_info?.search_results;
+            if (Array.isArray(sr) && sr.length > 0) {
+              searchResults = sr;
+            }
+            const delta = chunk?.output?.choices?.[0]?.message?.content;
+            if (typeof delta === 'string' && delta) {
+              fullContent += delta;
+              const now = Date.now();
+              if (now - lastEmit >= 80) {
+                lastEmit = now;
+                onPartialText(fullContent);
+              }
+            }
+          } catch {
+            // Ignore partial SSE lines
+          }
+        }
+      }
+      if (fullContent) onPartialText(fullContent);
+      if (!fullContent) throw new Error('模型未返回有效文本');
+      return { content: fullContent, searchResults };
+    }
+  }
+
+  const rawText = await res.text();
+  let data = {};
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    // keep empty
+  }
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('API Key 无效或已过期（401），请核对后重试');
+    }
+    if (res.status === 402 || res.status === 403) {
+      throw new Error(data.message || `阿里云百炼账户或模型权限异常（${res.status}）`);
+    }
+    if (res.status === 429) {
+      throw new Error('请求过于频繁（429），请稍等几秒再试');
+    }
+    throw new Error(data.message || `百炼请求失败（HTTP ${res.status}）`);
+  }
+
+  const content = data?.output?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('模型未返回有效文本');
+  const searchResults = data?.output?.search_info?.search_results || [];
+  return { content, searchResults: Array.isArray(searchResults) ? searchResults : [] };
+}
+
 export async function callLLM({
   messages,
   settings,
@@ -488,10 +615,26 @@ export async function callLLM({
   }
   const provider = getProviderConfig(settings.provider);
   const isGemini = provider.protocol === 'gemini' || /generativelanguage\.googleapis\.com/i.test(settings.apiBaseUrl || '');
+  const useDashScopeNative =
+    !isGemini &&
+    searchType === 'dashscope' &&
+    (!settings.apiBaseUrl || /dashscope\.aliyuncs\.com/i.test(settings.apiBaseUrl));
 
-  const result = isGemini
-    ? await callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch: searchType === 'gemini' })
-    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson, stream, onPartialText });
+  let result;
+  if (isGemini) {
+    result = await callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch: searchType === 'gemini' });
+  } else if (useDashScopeNative) {
+    try {
+      result = await callDashScopeNativeDirect({ messages, settings, temperature, maxTokens, stream, onPartialText });
+    } catch (nativeErr) {
+      if (/(401|402|429|API Key|余额|密钥|权限)/i.test(nativeErr?.message || '')) {
+        throw nativeErr;
+      }
+      result = await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson, stream, onPartialText });
+    }
+  } else {
+    result = await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson, stream, onPartialText });
+  }
 
   const parsed = expectJson ? parseStrictJSON(result.content) : result.content;
   if (returnMeta) {

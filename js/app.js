@@ -1063,7 +1063,17 @@ function renderLocalView() {
 
   const board = intel?.cityBoards?.[partnerCity] || { updatedAt: '', items: [] };
   const boardItems = Array.isArray(board.items) ? board.items : [];
-  const timeTip = board.updatedAt ? board.updatedAt.replace('T', ' ').slice(5, 16) : '';
+  let timeTip = '';
+  if (board.updatedAt) {
+    const dt = new Date(board.updatedAt);
+    if (Number.isFinite(dt.getTime())) {
+      const mm = String(dt.getMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getDate()).padStart(2, '0');
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mi = String(dt.getMinutes()).padStart(2, '0');
+      timeTip = `${mm}-${dd} ${hh}:${mi}`;
+    }
+  }
   document.getElementById('city-board-time').textContent = timeTip
     ? `${board.mode === 'native_search' ? '联网 · ' : ''}${timeTip}`
     : '';
@@ -1628,9 +1638,53 @@ function normalizeSearchSources(searchResults) {
   return list;
 }
 
-function matchSourcesForHotItem(item, sourceMap = {}, normalizedSearchSources = []) {
+const SOURCE_STOP_BIGRAMS = new Set([
+  '中国', '全国', '国内', '今日', '今天', '近期', '最新', '发布', '官方',
+  '热搜', '热榜', '消息', '新闻', '热议', '关注', '网友', '本地', '城市',
+  '市民', '大家', '生活', '周末', '天气', '温度', '气温', '出门', '日常',
+  '活动', '演出', '文化', '指南', '攻略', '提醒', '体验', '感受', '变化',
+]);
+
+function computeSourceRelevance(itemText, sourceTitle, sourceSnippet = '', cityName = '') {
+  const cleanItem = String(itemText || '');
+  const titleHay = String(sourceTitle || '').toLowerCase();
+  const snippetHay = String(sourceSnippet || '').toLowerCase();
+  const fullHay = `${titleHay} ${snippetHay}`;
+  let score = 0;
+
+  const alphaNums = cleanItem.match(/[a-zA-Z0-9]{2,}/g) || [];
+  const seenTokens = new Set();
+  for (const rawTok of alphaNums) {
+    const tok = rawTok.toLowerCase();
+    if (/^\d{1,2}$/.test(tok) || /^(202[0-9])$/.test(tok) || seenTokens.has(tok)) continue;
+    seenTokens.add(tok);
+    if (fullHay.includes(tok)) {
+      score += tok.length >= 3 ? 5 : 2;
+    }
+  }
+
+  const cleanCity = normalizeCityName(cityName || '');
+  const zhChunks = cleanItem.match(/[\u4e00-\u9fa5]{2,}/g) || [];
+  const seenBigrams = new Set();
+  for (const chunk of zhChunks) {
+    for (let i = 0; i < chunk.length - 1; i++) {
+      const bg = chunk.slice(i, i + 2);
+      if (SOURCE_STOP_BIGRAMS.has(bg) || seenBigrams.has(bg)) continue;
+      if (cleanCity && (bg === cleanCity || cleanCity.includes(bg))) continue;
+      seenBigrams.add(bg);
+      if (titleHay.includes(bg)) score += 2;
+      else if (snippetHay.includes(bg)) score += 1;
+    }
+  }
+
+  return score;
+}
+
+function matchSourcesForHotItem(item, sourceMap = {}, normalizedSearchSources = [], partnerCity = '') {
   const seen = new Set();
   const sources = [];
+  const itemText = `${item.title || ''} ${item.angle || ''}`;
+
   const pushSource = (src) => {
     if (!src?.url || !/^https?:\/\//i.test(src.url) || seen.has(src.url)) return;
     seen.add(src.url);
@@ -1643,31 +1697,40 @@ function matchSourcesForHotItem(item, sourceMap = {}, normalizedSearchSources = 
 
   for (const sid of Array.isArray(item.sourceIds) ? item.sourceIds : []) {
     const mapped = sourceMap[String(sid || '').trim()];
-    if (mapped) pushSource(mapped);
+    if (!mapped) continue;
+    if (computeSourceRelevance(itemText, mapped.title, '', partnerCity) >= 2) {
+      pushSource(mapped);
+    }
   }
 
-  const queryText = `${item.title || ''}${item.angle || ''}`.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
-  const bigrams = [];
-  for (let i = 0; i < queryText.length - 1; i++) {
-    bigrams.push(queryText.slice(i, i + 2));
-  }
-
-  if (bigrams.length > 0 && normalizedSearchSources.length > 0) {
+  if (normalizedSearchSources.length > 0) {
     const scored = normalizedSearchSources
-      .map((sr) => {
-        const hay = `${sr.title}${sr.snippet}`;
-        let score = 0;
-        for (const bg of bigrams) {
-          if (hay.includes(bg)) score++;
-        }
-        return { sr, score };
-      })
+      .map((sr) => ({
+        sr,
+        score: computeSourceRelevance(itemText, sr.title, sr.snippet, partnerCity),
+      }))
       .filter((x) => x.score >= 2)
       .sort((a, b) => b.score - a.score)
       .slice(0, 4);
 
     for (const { sr } of scored) {
       pushSource(sr);
+    }
+  }
+
+  const feedValues = Object.values(sourceMap);
+  if (feedValues.length > 0 && sources.length < 3) {
+    const extraFeed = feedValues
+      .map((src) => ({
+        src,
+        score: computeSourceRelevance(itemText, src.title, '', partnerCity),
+      }))
+      .filter((x) => x.score >= 4)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+
+    for (const { src } of extraFeed) {
+      pushSource(src);
     }
   }
 
@@ -2222,7 +2285,7 @@ async function handleRefreshCityBoard() {
         .slice(0, 10)
         .map((it) => ({
           ...it,
-          sources: matchSourcesForHotItem(it, sourceMap, searchResults),
+          sources: matchSourcesForHotItem(it, sourceMap, searchResults, partnerCity),
         }));
     };
 
