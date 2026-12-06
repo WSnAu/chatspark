@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chatspark-editorial-v3.4.3';
+const CACHE_NAME = 'chatspark-editorial-v3.5.0';
 const APP_SHELL = [
   './',
   './index.html',

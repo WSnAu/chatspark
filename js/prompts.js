@@ -68,7 +68,35 @@ function formatContextSummary(myProfile, partner, localIntel) {
   };
 }
 
-export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, tone, moodTags, customContext }) {
+export const SHUORENHUA_CHAT_RULES = `【说人话（shuorenhua v2.8.0）去 AI 味核心规范】
+1. 先删包装再动笔：删掉纯招呼、空预告和AI开场套话（严禁出现“忽然好奇一个问题：”“对了，突然想起……”“刚看到一个挺有意思的事一下子想到你——”“不得不说”“值得一提的是”“其实说白了”）。
+2. 禁用高频 AI 腔与文艺鸡汤：绝对不要出现“松弛感、氛围感、治愈、小确幸、仪式感、烟火气、双向奔赴、打工人的电量、拉满、天花板、破防、灵魂、回血”等模板词。
+3. 去翻译腔与对称排比：不写“不仅……而且……”“不是……而是……”“与其……不如……”；把名词堆叠还原成日常动词，写手机单手就能发出的 1~2 句大白话。
+4. 降夸饰、保事实、留口气：删掉“超级、特别、极其、完美、绝了”等空洞程度词；保留具体事实、数字、条件与时间，不替发消息的人强行装熟或过度热情。
+5. 交稿前逐句默读：听着像真人在微信里随口打出来的才留，只要像公众号文案、客服话术或相亲教案，立刻重写。`;
+
+export function buildShuorenhuaRewritePrompt({ text, tone, contextHint = '', previousVersion = '' }) {
+  const toneName = TONE_LABELS[tone] || '温和真诚';
+  const systemPrompt = `你是精通《说人话》（shuorenhua v2.8.0）的中文微信口语编辑。任务是把带“AI味/文案味”的开场白改成真人在微信里随手发出的 1~2 句大白话。
+核心编辑规则：
+1. 保留原文真实意思、时间地点事实、对象关系和原本的分寸，绝不凭空编造新经历、店名或事件。
+2. 狠删空洞铺垫、预告语和套话（如“忽然好奇一个问题：”“对了，突然想起……”“顺口采访一下：”“不得不说”）。
+3. 删掉 AI 高频词与夸饰副词（如“松弛感、氛围感、治愈、小确幸、仪式感、特别、超级、极其、完美”）。
+4. 去掉工整排比和书面名词堆叠，保留“${toneName}”的真人微信说话语气，自然、短促、好接话（14~45字）。
+5. 不判断“AI 含量”，不使用 Emoji，不要加引号，不输出任何解释或前缀，只直接输出改好后的纯文本一句或两句。`;
+
+  const userPrompt = `原开场白：${text}
+${contextHint ? `上下文线索：${contextHint}` : ''}
+${previousVersion ? `上一版改写（请换一种更自然的口吻，不要重复）：${previousVersion}` : ''}
+请按“说人话”规则直接输出改写后的微信开场白：`;
+
+  return [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ];
+}
+
+export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, tone, moodTags, customContext, excludeTitles = [] }) {
   const timeInfo = getTimeContext();
   const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
   const toneName = TONE_LABELS[tone] || '温和真诚';
@@ -82,12 +110,13 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
         ? '【范围倾向：不限地域】5 张卡片聚焦小事回访、我的日常片段、共同兴趣与轻松问答，不硬扯天气或地点。'
         : `【范围倾向：智能混合】5 张卡片中：2 张结合${ctx.isCrossCity ? '双城温差或她所在市（' + ctx.partnerCity + '）天气与市榜热点' : '本地天气或' + ctx.partnerCity + '市榜热点'}，3 张围绕她的待回访小事、生活日常片段与兴趣共鸣。`;
 
-  const systemPrompt = `你是一位懂分寸、有生活气息的中文相亲沟通参谋。请遵循以下铁律：
-1. 【拒绝审讯式查户口】：不要连发“吃了吗/在干嘛/周末干嘛”式的问答。先给出一个真实的小画面或观察，再留一个低压力接话口。
+  const systemPrompt = `你是一位懂分寸的中文聊天参谋。请严格按以下铁律撰写开场：
+1. 【拒绝审讯式查户口】：不要连发“吃了吗/在干嘛/周末干嘛”式的问答。先说一件眼前的具体小事或见闻，再留一个好接话的口子。
 2. 【双城差异意识】：如果本人与对象不在同一个城市，绝对不能混淆两地天气和热点。本人感受的是本城天气，关心她或聊本地活动时要围绕「她所在的市」。
-3. 【敏感捕捉近期资料变化】：下方「近期资料变化」记录了用户刚刚修改的本人或对象信息（如换了城市、阶段变化、新增兴趣/口味/忌讳、新记下的小事）。生成开场时务必自然体现这些新变化，切忌输出过期信息。
-4. 【零虚构地点与自然口吻】：绝不编造店名，引用热榜话题时要像真人随口一聊（“这两天同城大家都在聊…”），不要像新闻播报。保持“${toneName}”的真人微信语感，18~65 字，不使用 Emoji。
-5. 【严格返回 JSON】：只输出合法 JSON 对象。`;
+3. 【敏感捕捉近期资料变化】：下方「近期资料变化」记录了用户刚刚修改的本人或对象信息。生成开场时务必自然体现新变化，切忌输出过期信息。
+4. 【零虚构地点】：绝不编造店名，引用热榜话题时要像真人随口提起，不要像新闻播报。保持“${toneName}”的真人微信口吻（14~45 字，不使用 Emoji）。
+5. ${SHUORENHUA_CHAT_RULES}
+6. 【严格返回 JSON】：只输出合法 JSON 对象，字段尽量简练。`;
 
   const userPrompt = `请生成 5 个今天的微信开场建议。
 
@@ -102,7 +131,7 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
 【我的近况】
 - 状态：${myProfile.occupation || '正常上班'}
 - 兴趣：${(myProfile.hobbies || []).join('、') || '散步、美食'}
-- 沟通气质：${myProfile.vibe || '真诚松弛'}
+- 沟通气质：${myProfile.vibe || '真实平实'}
 
 【她的最新档案】
 - 昵称：${partner.name}
@@ -122,6 +151,8 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
 - 已核实真实地点：${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（勿编造）'}
 - ${ctx.partnerCity}市榜热点：${ctx.cityHotspots.length ? ctx.cityHotspots.join(' | ') : '暂无'}
 
+${excludeTitles.length ? `【避开上次标题与角度】\n请换新角度，不要重复以下主题：\n- ${excludeTitles.join('\n- ')}` : ''}
+
 ${scopeRule}
 
 严格返回 JSON：
@@ -131,13 +162,13 @@ ${scopeRule}
       "id": "t1",
       "category": "天气关怀 | 双城对比 | ${ctx.partnerCity}市榜 | 小事回访 | 日常片段 | 兴趣共鸣 | 轻松二选一",
       "isLocal": true,
-      "title": "6到12字短标题",
-      "opener": "可直接发微信的自然开场白",
-      "whyItWorks": "一句大白话点拨：为什么这句更容易接话",
-      "linkedHook": "关联的变化、小事或市榜词条，没有留空字符串",
+      "title": "5到10字短标题",
+      "opener": "14到45字真人微信开场白，无铺垫套话",
+      "whyItWorks": "18字以内大白话点拨",
+      "linkedHook": "关联的变化、小事或热榜词条，没有留空字符串",
       "riskGuard": {
         "level": "green",
-        "tip": "一句分寸提醒"
+        "tip": "15字以内分寸提醒"
       }
     }
   ]
@@ -154,11 +185,12 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
   const toneName = TONE_LABELS[tone] || '温和真诚';
   const ctx = formatContextSummary(myProfile, partner, localIntel);
 
-  const systemPrompt = `你是一位懂分寸的中文相亲沟通参谋。围绕一个切入点推演接话手稿，包含两种开场、三种典型回应分支、见好就收与轻邀约契机。
+  const systemPrompt = `你是一位懂分寸的中文聊天参谋。围绕一个切入点推演接话思路，包含两种开场、三种典型回应分支、收尾与轻邀约契机。
 要求：
-1. 注意本人（${ctx.myCity}）与对象（${ctx.partnerCity}）是否异地，异地时线下邀约要结合实际（如先约定好下次去她的城市/或线上陪伴，别当成同城随时约晚饭）。
+1. 注意本人（${ctx.myCity}）与对象（${ctx.partnerCity}）是否异地，异地时线下邀约要结合实际，别当成同城随时约晚饭。
 2. 充分参考「近期资料变化」，顺应最新的阶段、口味、忌讳和城市变更。
-3. 不使用 Emoji，语言像真人微信聊天。只输出合法 JSON。`;
+3. ${SHUORENHUA_CHAT_RULES}
+4. 不使用 Emoji，语言像真人微信打字，尽量精炼。只输出合法 JSON。`;
 
   const userPrompt = `围绕以下主题推演接话思路：
 - 话题切入点：${topicTitle}
@@ -169,13 +201,13 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
 - 近期资料变化：${[...ctx.partnerChanges.slice(0, 4), ...ctx.myChanges.slice(0, 2)].join('；') || '无'}
 - ${ctx.partnerCity}市榜热点：${ctx.cityHotspots.slice(0, 3).join('、') || '无'}
 
-严格输出 JSON：
+严格输出 JSON（每条回复控制在 15~45 字大白话，无套话）：
 {
   "title": "主题标题",
-  "summary": "一句话推进思路",
+  "summary": "25字以内推进思路",
   "openers": [
-    { "style": "温和真诚", "text": "开场示例1", "note": "适用场景" },
-    { "style": "轻松俏皮", "text": "开场示例2", "note": "适用场景" }
+    { "style": "温和真诚", "text": "真人微信开场1", "note": "10字以内场景说明" },
+    { "style": "轻松随意", "text": "真人微信开场2", "note": "10字以内场景说明" }
   ],
   "branches": [
     {
@@ -183,31 +215,31 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
       "type": "positive",
       "label": "她积极接茬（回得较长或分享细节）",
       "partnerExample": "她可能会回：……",
-      "strategy": "接住情绪 + 补一段自己的真实经历",
-      "replyOptions": ["接话示例1", "接话示例2"],
-      "riskTip": "别只顾着夸她而忘了聊自己"
+      "strategy": "18字以内应对思路",
+      "replyOptions": ["接话1", "接话2"],
+      "riskTip": "15字以内分寸提醒"
     },
     {
       "id": "b_brief",
       "type": "brief",
       "label": "她回得简短（如“哈哈是呀”“还好”）",
       "partnerExample": "她可能会回：哈哈是呀 / 刚忙完",
-      "strategy": "零压力给台阶，绝不追问为什么",
-      "replyOptions": ["松弛接话1", "轻量换话题2"],
-      "riskTip": "回得短往往只是在忙，点到为止显分寸"
+      "strategy": "18字以内应对思路",
+      "replyOptions": ["短回复1", "短回复2"],
+      "riskTip": "15字以内分寸提醒"
     },
     {
       "id": "b_reverse",
       "type": "reverse",
       "label": "她反问“你呢？”",
       "partnerExample": "她可能会回：我还行，你平时呢？",
-      "strategy": "有画面感的回答 + 顺手留一个小钩子",
-      "replyOptions": ["有细节的回答1", "带轻邀约暗示的回答2"],
-      "riskTip": "两三句话留点好奇心"
+      "strategy": "18字以内应对思路",
+      "replyOptions": ["接话1", "接话2"],
+      "riskTip": "15字以内分寸提醒"
     }
   ],
-  "closingTip": "聊到气氛正好时怎么见好就收",
-  "inviteHook": "如何顺势埋下线下见面契机（异地请给出合理节奏）"
+  "closingTip": "聊到气氛正好时怎么自然收尾（25字以内）",
+  "inviteHook": "怎么自然带出线下见面契机（28字以内）"
 }`;
 
   return [
@@ -221,7 +253,9 @@ export function buildExpandNodePrompt({ myProfile, partner, topicTitle, branchLa
   const toneName = TONE_LABELS[tone] || '温和真诚';
   const latestChanges = (partner.changeLog || []).slice(0, 3).map((c) => c.text).join('；');
 
-  const systemPrompt = `你是中文相亲沟通参谋，帮用户沿着当前对话继续往下推演一层自然接话。不使用 Emoji，只输出合法 JSON。`;
+  const systemPrompt = `你是中文聊天参谋，帮用户沿着当前对话继续往下接一层。
+${SHUORENHUA_CHAT_RULES}
+不使用 Emoji，回复选项写 1~2 句手机打字的真人话，只输出合法 JSON。`;
   const userPrompt = `当前对话上下文：
 - 主题：${topicTitle}
 - 当前分支：${branchLabel}
@@ -234,11 +268,11 @@ export function buildExpandNodePrompt({ myProfile, partner, topicTitle, branchLa
 输出 JSON：
 {
   "nodeTitle": "本轮接话切口（8到14字）",
-  "partnerContext": "对当下气氛的判断（1句话）",
-  "strategy": "这一轮怎么回最舒服",
+  "partnerContext": "对当下气氛的判断（18字以内）",
+  "strategy": "这一轮怎么回（20字以内）",
   "replyOptions": ["自然回复1", "自然回复2"],
-  "riskTip": "本轮注意分寸",
-  "nextPivot": "聊完这轮后可以顺势转向哪个新方向"
+  "riskTip": "15字以内分寸提醒",
+  "nextPivot": "下轮可顺势转向的方向（20字以内）"
 }`;
 
   return [
@@ -335,39 +369,39 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
       id: 'demo_hook',
       category: latestChange ? '近况更新' : '小事回访',
       isLocal: false,
-      title: latestChange ? '顺应近期新变化' : pendingHook ? '回访她上次提过的小事' : '最近单曲循环的歌',
+      title: latestChange ? '顺应近期新变化' : pendingHook ? '回访上次提到的小事' : '最近循环的歌',
       opener: latestChange
-        ? `对了，想起你最近${latestChange.replace(/^[^：]+：/, '')}，这方面平时你一般更看重哪一块呀？`
+        ? `想起你最近${latestChange.replace(/^[^：]+：/, '')}，这方面平时你更看重哪一块？`
         : pendingHook
-          ? `对了，突然想起「${pendingHook.content.replace(/^上次提到/, '')}」，后来去成没有呀？`
-          : '刚刚单曲循环了一首老歌突然想到你，你平时散步的时候一般听偏安静点的歌吗？',
+          ? `上次你说的「${pendingHook.content.replace(/^上次提到/, '')}」，后来去成没？`
+          : '刚才单曲循环一首老歌才发现很久没听这首了，你平时走路听歌多还是听播客多？',
       whyItWorks: latestChange
-        ? '刚更新的资料第一时间自然融入对话，说明你有认真记住她的近况变化。'
-        : '记住对方随口说过的小细节，比问十句“在干嘛”都更让人觉得被放在心上。',
+        ? '刚改过的资料直接接进聊天，显得有把她说过的话记在心上。'
+        : '记住对方随口提过的小事，比干问“在干嘛”更容易接下去。',
       linkedHook: latestChange || (pendingHook ? pendingHook.content : ''),
-      riskGuard: { level: 'green', tip: '自然提起就好，别像核对清单一样罗列太多细节' },
+      riskGuard: { level: 'green', tip: '顺口问一句就行，别像核对清单一样追问细节' },
     },
     {
       id: 'demo_slice',
       category: '日常片段',
       isLocal: false,
-      title: firstPlace ? `散步想到${firstPlace.slice(0, 8)}` : '下班后的松弛小事',
+      title: firstPlace ? `路过想到${firstPlace.slice(0, 8)}` : '下班后喘口气',
       opener: firstPlace
-        ? `傍晚吹了会儿风突然想到${firstPlace}那种安静的氛围，你今天忙完手头的事没有？`
-        : '刚忙完手头这一摊，给自己泡了杯热茶喘口气。你今天忙得过来吗，还是已经下班放空了？',
-      whyItWorks: '先递出一个放松的日常画面，给对方留出吐槽工作或聊聊下班小事的轻松空间。',
+        ? `晚上出去吹了会儿风，路过${firstPlace}那边人不多。你今天手头事忙完了没？`
+        : '刚把今天的事忙完，正给自己泡杯茶歇会儿。你今天加班多吗，还是已经收工了？',
+      whyItWorks: '先说自己下班在干嘛，留个小口子给她接工作或下班状态。',
       linkedHook: firstPlace || '',
-      riskGuard: { level: 'green', tip: '如果她说还在加班，先安慰她注意休息就收尾' },
+      riskGuard: { level: 'green', tip: '她说还在忙的话，叮嘱一句早点歇着就收住' },
     },
     {
       id: 'demo_fun',
-      category: '轻松二选一',
+      category: '周末闲聊',
       isLocal: false,
-      title: '周末空闲二选一',
-      opener: '忽然好奇一个问题：如果周末突然多出一整天完全空闲的时间，你是出门晒太阳觅食派，还是在家拉窗帘补觉派？',
-      whyItWorks: '几乎零思考压力的选择题，既能打破沉默，也能顺便了解她的生活节奏。',
+      title: '周末怎么歇',
+      opener: '周末要是有整天空闲，你一般是出门晒太阳觅食，还是直接在家睡到自然醒？',
+      whyItWorks: '几乎不用动脑的二选一，正好顺便摸一下她的周末作息。',
       linkedHook: '',
-      riskGuard: { level: 'yellow', tip: '无论她选哪一边，都顺着她的理由夸一句挺舒服的' },
+      riskGuard: { level: 'yellow', tip: '不管选哪边，顺着她平时的习惯往下问一句就好' },
     },
   ];
 
@@ -380,14 +414,14 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
       {
         ...universalCards[1],
         id: 'demo_u4',
-        title: '小时候最想念的小吃',
-        opener: '刚才路过学校门口突然想起小时候放学必买的小零食，你记忆里有没有哪种现在很少见但特别怀念的味道？',
+        title: '小时候爱买的小吃',
+        opener: '刚才路过校门口看到炸串摊，想起以前放学总要买一串。你小时候有没有现在很少见的小零食？',
       },
       {
         ...universalCards[2],
         id: 'demo_u5',
-        title: '能反复重刷的电影',
-        opener: '周末想找部不用费脑子又很舒服的片子下饭，你心目中能反复看两三遍不腻的电影是哪部？',
+        title: '下饭老电影',
+        opener: '周末想找部不用费脑子的片子吃饭时看，你平时重刷过最多次的电影是哪部？',
       },
     ];
   }
@@ -402,16 +436,16 @@ export function buildDemoTopicTree({ topicTitle, myProfile, partner }) {
 
   return {
     title: cleanTitle,
-    summary: '先用低压力的生活观察开场，根据她回复的热度决定继续深挖故事，还是顺势给个台阶收尾。',
+    summary: '先用眼前一件小事开场，看她回得长短决定继续深聊还是及时收尾。',
     openers: [
       {
         style: '温和真诚',
-        text: `刚看到一个挺有意思的事一下子想到你——说到「${cleanTitle}」，你平时一般更偏爱哪种节奏？`,
-        note: '适合熟悉初期，礼貌且有具体抓手',
+        text: `这两天看大家都在说「${cleanTitle}」，你平时周末一般往哪边逛多一点？`,
+        note: '适合熟悉初期，有具体话头',
       },
       {
-        style: '轻松俏皮',
-        text: `顺口采访一下：关于「${cleanTitle}」，你站哪一派？我今天差点选错哈哈。`,
+        style: '轻松随意',
+        text: `关于「${cleanTitle}」我也正好纠结过，你平时一般怎么选？`,
         note: '适合已经熟络、平时会互开玩笑的阶段',
       },
     ],
@@ -420,43 +454,43 @@ export function buildDemoTopicTree({ topicTitle, myProfile, partner }) {
         id: 'b_positive',
         type: 'positive',
         label: '她积极接茬（回得较长或主动分享细节）',
-        partnerExample: '“哈哈我也超喜欢！上次跟朋友去还遇到一件特别好玩的事……”',
-        strategy: '先肯定她的感受点，再补一段自己的真实小经历，形成双向故事交换。',
+        partnerExample: '“哈哈我也挺喜欢的！上次去还遇到一件挺好玩的事……”',
+        strategy: '先接住她提到的点，再补一段自己的真经历，换着讲故事。',
         replyOptions: [
-          '居然这么巧，你讲得太有画面感了，我上次遇到类似情况时反应跟你一模一样。',
-          '听起来氛围就很棒，那下次再去的话感觉可以顺带试试旁边那家清淡点的小店。',
+          '居然这么巧，我上次过去也碰到过类似的事，当时也是吓一跳。',
+          '听着就挺热闹的，不过那边晚上人多，下次去我倒想试下旁边那条安静点的小路。',
         ],
-        riskTip: '别连续追问三个问题，分享完自己的经历后留点空白让她接。',
+        riskTip: '别连问三个问题，讲完自己的事留点空让她接。',
       },
       {
         id: 'b_brief',
         type: 'brief',
         label: '她回得简短（如“哈哈是呀”“还好吧”）',
         partnerExample: '“哈哈是呀”“还好，刚忙完”',
-        strategy: '绝不追问“为什么/怎么了”。给一个松弛的台阶或发个轻松小日常，留出体面。',
+        strategy: '绝不追问“为什么/怎么了”，顺手给个台阶让她先忙或歇着。',
         replyOptions: [
-          '感觉你刚忙完应该挺需要放空一下的，先歇口气，晚点不忙了再聊。',
-          '懂，打工人的电量到傍晚都只剩一格了，今晚早点休息。',
+          '刚忙完先歇口气，晚点闲了再聊，不打扰你吃饭。',
+          '懂，忙了一天估计也懒得捧着手机打字，今晚早点休息。',
         ],
-        riskTip: '回得短很多时候只是没空或慢热，及时停手反而显分寸。',
+        riskTip: '回得短大多是在忙或慢热，及时停手更体面。',
       },
       {
         id: 'b_reverse',
         type: 'reverse',
         label: '她反问“你呢？”',
         partnerExample: '“我还行，你平时下班一般怎么安排？”',
-        strategy: '用“1 个具体细节 + 1 个真实感受 + 1 个轻钩子”回答，避免干巴巴报流水账。',
+        strategy: '说一个具体细节 + 自己的真实看法 + 顺口问她一句。',
         replyOptions: [
-          '我属于表面随缘但心里悄悄记了小清单的那种，最近刚好在物色一家口碑不错的小馆子，改天你也可以参谋下。',
-          '刚才下班出去走了二十分钟，吹完风班味少了一半。你平时下班有什么快速回血的小习惯吗？',
+          '我平时下班大多先去吃碗热汤，周末再找家附近没去过的小店转转，你那边平时有什么常去的地方？',
+          '今天下班顺路走了二十分钟回家，吹完风人清醒不少。你平时晚饭后习惯散步吗？',
         ],
-        riskTip: '回答保持两三句话以内，留一点好奇感更自然。',
+        riskTip: '两三句话说完就行，别写成自我介绍。',
       },
     ],
-    closingTip: '聊到双方刚笑完一个梗、气氛最好的时候，主动说一句“不耽误你早点休息，明天聊”，比聊到没话干尬好十倍。',
+    closingTip: '聊到刚说完一个好玩的梗、气氛还不错的时候，主动说句“不耽误你早点休息，明儿聊”，比聊到没话干尬好得多。',
     inviteHook: isCrossCity
-      ? `目前在${myCity}与${partnerCity}两地，可先种草约定：“等这阵忙完找个周末我去${partnerCity}逛逛，到时你当一回向导带我去尝尝！”`
-      : '如果她顺着聊起某条街区或美食，可以轻描淡写接一句：“那正好这周末天气不错，要不要一起去逛逛验证一下？”',
+      ? `目前在${myCity}与${partnerCity}两地，可先轻约：“等后面忙完找个周末我去${partnerCity}逛逛，到时你当回向导带我转转？”`
+      : '她要是顺着聊起哪条街或想吃的菜，顺口接一句：“那这周末天气还行，要不要一起去尝尝？”',
   };
 }
 
@@ -464,14 +498,14 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
   const focus = (actualReplyOrFocus || branchLabel || '当前话题').slice(0, 14);
   return {
     nodeTitle: `顺着「${focus}」继续聊`,
-    partnerContext: '当下气氛顺畅，适合从具体小事转向个人偏爱或生活习惯。',
-    strategy: '抓住她话里的一个关键词温和好奇，同时顺带给出自己的态度，别生硬切换话题。',
+    partnerContext: '当下聊得顺畅，适合从这件事转到各自的日常习惯。',
+    strategy: '抓住她话里的一个具体的词追问感受，同时补一句自己的想法。',
     replyOptions: [
-      '听你这么一说我瞬间被种草了，不过你最看重这种体验里的哪一点呀？',
-      '我懂这种感觉，有时候一个小细节对了真的能开心好几天。',
+      '被你一说我也想去了，不过你一般挑这种地方最看重哪一点？',
+      '我也差不多，平时宁愿多走两步找清静一点的地方坐着。',
     ],
-    riskTip: '每轮控制在两三句话以内，千万别写成长篇大论。',
-    nextPivot: '如果她继续热聊，下轮就可以自然顺到下次见面的轻邀约。',
+    riskTip: '每轮发一两句短话就行，别写太长。',
+    nextPivot: '要是她继续热聊，下轮就可以顺势带出下次见面的约法。',
   };
 }
 

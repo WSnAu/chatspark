@@ -35,6 +35,7 @@ import {
   buildDemoTopicTree,
   buildExpandNodePrompt,
   buildExtractHooksPrompt,
+  buildShuorenhuaRewritePrompt,
   buildTopicTreePrompt,
 } from './prompts.js';
 import {
@@ -332,6 +333,7 @@ function renderDailyTopics() {
         }
         <div class="note-actions">
           <button type="button" class="ghost-btn" data-copy-topic="${idx}">复制</button>
+          <button type="button" class="ghost-btn" data-rewrite-topic="${idx}">说人话</button>
           <button type="button" class="ghost-btn accent" data-tree-topic="${idx}">接话推演 →</button>
         </div>
       </article>`;
@@ -342,6 +344,13 @@ function renderDailyTopics() {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-copy-topic'));
       if (items[idx]) copyText(items[idx].opener);
+    });
+  });
+
+  list.querySelectorAll('[data-rewrite-topic]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-rewrite-topic'));
+      handleRewriteDailyOpener(idx, btn);
     });
   });
 
@@ -529,7 +538,7 @@ function openExpandNodeSheet(treeSession, branch) {
             actualReplyOrFocus,
             tone: state.dailyTopics.tone || state.myProfile.defaultTone,
           });
-          childNode = await callLLM({ messages, settings: state.settings, temperature: 0.78 });
+          childNode = await callLLM({ messages, settings: state.settings, temperature: 0.75, maxTokens: 520 });
         } else {
           childNode = buildDemoExpandedNode({ branchLabel: branch.label, actualReplyOrFocus });
         }
@@ -1493,7 +1502,7 @@ async function refreshPartnerBoardAndWeather() {
     const coords = partner.lat && partner.lon ? { lat: partner.lat, lon: partner.lon } : resolveCityCoords(partnerCity);
     if (coords) {
       try {
-        const w = await fetchLocalWeatherDelta(coords.lat, coords.lon);
+        const w = await fetchLocalWeatherDelta(coords.lat, coords.lon, partnerCity);
         state.localIntelCache.partnerWeather = w;
         state.localIntelCache.partnerWeatherCityKey = `${partnerCity}_${coords.lat}_${coords.lon}`;
         saveState(state);
@@ -1545,12 +1554,60 @@ async function handleRefreshIntel(options = {}) {
   }
 }
 
+async function handleRewriteDailyOpener(idx, btn) {
+  const item = state.dailyTopics.items?.[idx];
+  if (!item || !item.opener) return;
+  if (!hasApiKey()) {
+    showToast('请先在设置中填写 API Key', 2600);
+    return;
+  }
+
+  btn.disabled = true;
+  const oldLabel = btn.textContent;
+  btn.textContent = '改写中...';
+  try {
+    const tone = state.dailyTopics.tone || state.myProfile.defaultTone || 'warm';
+    const messages = buildShuorenhuaRewritePrompt({
+      text: item.opener,
+      tone,
+      contextHint: [item.category, item.title, item.linkedHook].filter(Boolean).join(' · '),
+      previousVersion: item.lastOpenerBeforeRewrite ? item.opener : '',
+    });
+    const raw = await callLLM({
+      messages,
+      settings: state.settings,
+      temperature: 0.72,
+      maxTokens: 160,
+      expectJson: false,
+    });
+    const clean = String(raw || '')
+      .trim()
+      .replace(/^["'“”「」]+|["'“”「」]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) throw new Error('改写结果为空，请重试');
+    item.lastOpenerBeforeRewrite = item.opener;
+    item.opener = clean;
+    saveState(state);
+    const card = btn.closest('.note-card');
+    const quoteEl = card?.querySelector('.note-opener');
+    if (quoteEl) quoteEl.textContent = clean;
+    showToast('已按说人话重写');
+  } catch (err) {
+    showToast(err.message || '重写失败', 3200);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+  }
+}
+
 async function handleGenerateDaily() {
   const btn = document.getElementById('btn-generate-daily');
   const partner = getActiveProfile(state);
   const scope = state.dailyTopics.scope || 'mixed';
   const tone = state.dailyTopics.tone || 'warm';
   const customContext = document.getElementById('daily-custom-context').value.trim();
+  const excludeTitles = (state.dailyTopics.items || []).map((x) => x.title).filter(Boolean);
 
   btn.disabled = true;
   btn.querySelector('span:last-child').textContent = '构思中...';
@@ -1566,8 +1623,9 @@ async function handleGenerateDaily() {
         tone,
         moodTags: Array.from(selectedMoods),
         customContext,
+        excludeTitles,
       });
-      const res = await callLLM({ messages, settings: state.settings, temperature: 0.85, maxTokens: 2000 });
+      const res = await callLLM({ messages, settings: state.settings, temperature: 0.8, maxTokens: 1200 });
       topics = Array.isArray(res.topics) ? res.topics : [];
       if (topics.length === 0) throw new Error('模型返回空列表，请重试');
     } else {
@@ -1621,7 +1679,7 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
         extraContext: explicitContext || '',
         tone,
       });
-      tree = await callLLM({ messages, settings: state.settings, temperature: 0.8, maxTokens: 2200 });
+      tree = await callLLM({ messages, settings: state.settings, temperature: 0.75, maxTokens: 1500 });
     } else {
       tree = buildDemoTopicTree({ topicTitle, myProfile: state.myProfile, partner });
       showToast('未填 Key，当前为示例推演');

@@ -3,7 +3,7 @@
 export const LLM_PROVIDERS = [
   {
     id: 'deepseek',
-    name: 'DeepSeek 官方',
+    name: 'DeepSeek 官方（国内直连）',
     protocol: 'openai',
     defaultBaseUrl: 'https://api.deepseek.com/chat/completions',
     defaultModel: 'deepseek-chat',
@@ -11,44 +11,26 @@ export const LLM_PROVIDERS = [
     note: '使用你在 DeepSeek 开放平台申请的 API Key，仅保存在本机。',
   },
   {
-    id: 'openrouter',
-    name: 'OpenRouter（免跨域）',
-    protocol: 'openai',
-    defaultBaseUrl: 'https://openrouter.ai/api/v1/chat/completions',
-    defaultModel: 'deepseek/deepseek-chat',
-    models: ['deepseek/deepseek-chat', 'deepseek/deepseek-r1', 'google/gemini-2.5-flash'],
-    note: '原生支持浏览器直连调用 DeepSeek，适合纯静态网页稳定访问。',
-  },
-  {
-    id: 'siliconflow',
-    name: '硅基流动 SiliconFlow',
-    protocol: 'openai',
-    defaultBaseUrl: 'https://api.siliconflow.cn/v1/chat/completions',
-    defaultModel: 'deepseek-ai/DeepSeek-V3',
-    models: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-72B-Instruct'],
-    note: '国内节点可充值的 DeepSeek 模型接口。',
-  },
-  {
     id: 'dashscope',
-    name: '阿里云百炼',
+    name: '阿里云百炼（国内直连）',
     protocol: 'openai',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
     defaultModel: 'deepseek-v3',
     models: ['deepseek-v3', 'qwen-plus', 'qwen-max'],
-    note: '阿里云百炼 OpenAI 兼容模式，支持调用 DeepSeek-V3 与通义千问。',
+    note: '阿里云百炼 OpenAI 兼容模式，主聊天可用 DeepSeek，刷热榜自动切千问联网。',
   },
   {
-    id: 'gemini',
-    name: 'Google Gemini（免跨域）',
-    protocol: 'gemini',
-    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    defaultModel: 'gemini-2.5-flash',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-    note: '原生支持手机浏览器直连，使用 Google AI Studio API Key。',
+    id: 'zhipu',
+    name: '智谱 GLM（国内直连）',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    defaultModel: 'glm-4-flash',
+    models: ['glm-4-flash', 'glm-4-plus'],
+    note: '智谱开放平台对话接口，国内低延迟直连。',
   },
   {
     id: 'moonshot',
-    name: 'Kimi / Moonshot',
+    name: 'Kimi / Moonshot（国内直连）',
     protocol: 'openai',
     defaultBaseUrl: 'https://api.moonshot.cn/v1/chat/completions',
     defaultModel: 'moonshot-v1-8k',
@@ -56,13 +38,31 @@ export const LLM_PROVIDERS = [
     note: '月之暗面 OpenAI 兼容接口。',
   },
   {
-    id: 'zhipu',
-    name: '智谱 GLM',
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow（国内直连）',
     protocol: 'openai',
-    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
-    defaultModel: 'glm-4-flash',
-    models: ['glm-4-flash', 'glm-4-plus'],
-    note: '智谱开放平台对话接口。',
+    defaultBaseUrl: 'https://api.siliconflow.cn/v1/chat/completions',
+    defaultModel: 'deepseek-ai/DeepSeek-V3',
+    models: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-72B-Instruct'],
+    note: '国内节点可充值的 DeepSeek 模型接口。',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter（需海外网络）',
+    protocol: 'openai',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+    defaultModel: 'deepseek/deepseek-chat',
+    models: ['deepseek/deepseek-chat', 'deepseek/deepseek-r1', 'google/gemini-2.5-flash'],
+    note: '支持浏览器直连调用多种模型，部分地区访问可能较慢。',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini（需海外网络）',
+    protocol: 'gemini',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    note: '使用 Google AI Studio API Key，中国大陆网络通常无法直连。',
   },
   {
     id: 'custom',
@@ -240,7 +240,7 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens, en
   return text;
 }
 
-async function callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType = 'none' }) {
+async function callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType = 'none', expectJson = true }) {
   const apiKey = (settings.apiKey || '').trim();
   const endpoint = normalizeChatEndpoint(settings.apiBaseUrl);
   const model = (settings.model || 'deepseek-chat').trim();
@@ -254,6 +254,9 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
   if (!/reasoner/i.test(model)) {
     payload.temperature = temperature;
   }
+  if (expectJson && searchType === 'none' && !/reasoner/i.test(model)) {
+    payload.response_format = { type: 'json_object' };
+  }
   if (searchType === 'dashscope') {
     payload.enable_search = true;
     payload.search_options = { forced_search: true, search_strategy: 'turbo' };
@@ -261,32 +264,44 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
     payload.tools = [{ type: 'web_search', web_search: { enable: true, search_result: false } }];
   }
 
-  let res;
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(searchType !== 'none' ? 65000 : 45000),
-    });
-  } catch (err) {
-    if (err.name === 'TimeoutError') {
-      throw new Error('请求超时，请检查手机网络或稍后再试');
+  const sendRequest = async (bodyObj) => {
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(bodyObj),
+        signal: AbortSignal.timeout(searchType !== 'none' ? 65000 : 45000),
+      });
+    } catch (err) {
+      if (err.name === 'TimeoutError') {
+        throw new Error('请求超时，请检查手机网络或稍后再试');
+      }
+      throw new Error(
+        '浏览器直连被当前接口的跨域策略（CORS）或网络拦截。国内网络推荐在设置里使用 DeepSeek 官方或阿里云百炼，如用中转站请确认支持 CORS。'
+      );
     }
-    throw new Error(
-      '浏览器直连被当前接口的跨域策略（CORS）或网络拦截。若使用 DeepSeek 官方接口在 Safari 被拦，可在设置中填入支持 CORS 的兼容中转地址，或切到 OpenRouter / Gemini。'
-    );
-  }
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      // keep empty
+    }
+    return { res, data };
+  };
 
-  const rawText = await res.text();
-  let data = {};
-  try {
-    data = JSON.parse(rawText);
-  } catch {
-    // keep empty
+  let { res, data } = await sendRequest(payload);
+  if (!res.ok && res.status === 400 && payload.response_format) {
+    const errMsg = String(data.error?.message || data.message || '');
+    if (/response_format|json_object/i.test(errMsg)) {
+      const retryPayload = { ...payload };
+      delete retryPayload.response_format;
+      ({ res, data } = await sendRequest(retryPayload));
+    }
   }
 
   if (!res.ok) {
@@ -319,7 +334,7 @@ export async function callLLM({ messages, settings, temperature = 0.8, maxTokens
 
   const rawContent = isGemini
     ? await callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch: searchType === 'gemini' })
-    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType });
+    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson });
 
   return expectJson ? parseStrictJSON(rawContent) : rawContent;
 }
