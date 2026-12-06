@@ -478,37 +478,28 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
 export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, excludeTitles = [] }) {
   const timeInfo = getTimeContext();
   const ctx = formatContextSummary(myProfile, partner, localIntel);
-  const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
 
-  const systemPrompt = `你是一位熟悉中国各地市井烟火与相亲聊天的城市生活编辑。请严格按规则为目标城市编制 10 条「适合发微信拉近距离」的城市热榜。
+  const systemPrompt = `你是一位熟悉中国各地市井烟火、公共动态与当代生活趋势的资深内容编辑。请严格按规则编制 10 条客观、真实的今日热榜，由「5 条国内热榜」和「5 条目标城市当地热榜」共同组成。
 核心铁律：
-1. 【严格 10 条 · 五维均衡】：必须输出恰好 10 条互不重复的城市话题，均匀覆盖 5 个维度（每类 2 条）：
-   - 应季（结合当前月份、季节风物与实测天气/温差）
-   - 寻味（当地真实特色菜系、应季小吃、夜宵或咖啡茶饮氛围，贴合她口味；严禁虚构不存在的具体店名）
-   - 街区（当地真实知名的街区、江边、公园、市集或已核实周边去处，适合散步或周末逛）
-   - 共鸣（本地人秒懂的通勤节奏、天气体感、下班生活小确幸或轻吐槽）
-   - 文娱（当地文化地标、博物馆/展馆、演出氛围或松弛消遣，贴合她兴趣并严格避开雷区）
-2. 【防编造铁律】：绝不捏造虚假突发新闻、虚假明星活动日期、虚假网红店名或负面灾难社会事件。只能引用当地真实风物、地理地标、实测天气或下方已核实地点。
-3. 【热榜标题质感】：每条标题 10~20 字，精炼像城市生活热搜词，不带 Emoji、不写成新闻通稿或鸡汤。
+1. 【严格 10 条 · 双域五维均衡】：必须输出恰好 10 条互不重复的热榜（国内 5 条 + 当地城市 5 条），且两边各自完整覆盖以下 5 个维度（即每个维度恰好 2 条：国内 1 条、当地 1 条）：
+   - 应季（结合当前月份、节气气候与当季风物；国内聊全国范围的时令趋势或南北温差，当地结合实测天气与本地物候）
+   - 寻味（国内聊当下流行的饮食风潮、时令小吃或茶饮咖啡话题；当地聊本地真实特色菜系、夜宵或应季风味，严禁虚构不存在的具体店名）
+   - 街区（国内聊热门文旅街区、Citywalk 目的地或特色市集风潮；当地聊本地真实知名的街区、江边、公园、市集或已核实周边去处）
+   - 共鸣（国内涵盖近期国内热点新闻、公共突发事件、社会热议民生话题，或大众普遍有感的日常与职场共鸣；当地涵盖目标城市近期本地热点新闻、市政交通或公共突发动态，以及本地人秒懂的通勤体感与日常共鸣）
+   - 文娱（国内聊国民级文化现象、影剧综/音乐/展览或休闲生活方式；当地聊本地文化地标、博物馆/展馆、演出氛围或休闲消遣）
+2. 【真实性与防编造铁律】：严禁凭空捏造不存在的虚假新闻、虚假突发事件、虚假明星活动/演出日期、虚假网红店名或未经证实的谣言；引用热点新闻与突发事件须保持客观克制、不渲染极端血腥暴力。仅在具备联网检索能力或上下文提供真实资讯时引用具体实时突发事件；若无实时资讯支撑，不得虚构具体事件与时间，应自动落脚到真实可核验的公共民生议题、季节变化或本地生活实况。
+3. 【热榜标题质感】：每条标题 10~20 字，精炼像热搜词，不带 Emoji、不写成官话通稿或鸡汤。
 4. 【严格返回 JSON】：只输出合法 JSON 对象，不要附加解释。`;
 
-  const userPrompt = `请为「${ctx.partnerCity}」编制 10 条今日城市聊天热榜。
+  const userPrompt = `请编制 10 条今日热榜：5 条国内热榜 + 5 条「${ctx.partnerCity}」当地热榜。
 
 【时空与气象】
 - 当前日期：${timeInfo.dateStr} ${timeInfo.weekday}（${timeInfo.month}月 · ${timeInfo.season}）
 - 目标城市：${ctx.partnerCity} ${partner.district || ''}
 - 该城实测天气：${ctx.partnerWeatherLine}
-- 我方所在城市：${ctx.myCity}（${ctx.contrastLine}）
 
-【已核实真实地点】
+【当地已核实真实地点】
 - ${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（严禁虚构，只聊真实街区或菜系品类）'}
-
-【对象偏好参考】
-- ${partner.name}（${stageName}）
-- 口味偏好：${(partner.foodPrefs || []).join('、') || '暂无'}
-- 兴趣爱好：${(partner.interests || []).join('、') || '暂无'}
-- 绝对雷区（严禁涉及）：${(partner.taboos || []).join('、') || '无'}
-- 近期资料变动：${ctx.partnerChanges.slice(0, 4).join('；') || '无'}
 
 ${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不要重复以下标题：\n- ${excludeTitles.join('\n- ')}` : ''}
 
@@ -516,9 +507,10 @@ ${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不�
 {
   "items": [
     {
-      "title": "10到20字城市生活热榜标题",
+      "scope": "国内 | 当地",
+      "title": "10到20字热榜标题",
       "tag": "应季 | 寻味 | 街区 | 共鸣 | 文娱",
-      "angle": "18字以内的自然切入提示"
+      "angle": "18字以内的客观亮点或看点说明"
     }
   ]
 }`;
@@ -538,16 +530,16 @@ export function buildDemoCityHotBoard({ partnerCity = '赣州', weather }) {
   const deltaSignal = (weather?.deltaSignals?.[0] || `${city}早晚温差渐显`).replace(/（[^）]*）/g, '');
 
   return [
-    { title: `${city}${weatherDesc}出门穿衣指南`, tag: '应季', angle: '分享今天差点穿错的感受' },
-    { title: `${city}${deltaSignal}时的热饮时刻`, tag: '应季', angle: '聊各自天冷最爱喝的热饮' },
-    { title: `${city}下班后最解压的一碗热汤或小炒`, tag: '寻味', angle: '顺带请教她平时偏好的口味' },
-    { title: `${month}月${city}街头时令果茶与点心`, tag: '寻味', angle: '分享路过看见的小吃馋虫' },
-    { title: `傍晚去${city}江边或老街散步吹风`, tag: '街区', angle: '聊聊各自喜欢的散步路线' },
-    { title: `周末${city}人少又安静的散心公园`, tag: '街区', angle: '为后续顺势约出门探路' },
-    { title: `${city}打工人傍晚五点半的放空瞬间`, tag: '共鸣', angle: '发一句刚收工的松弛日常' },
-    { title: `在${city}生活最舍不得换掉的小习惯`, tag: '共鸣', angle: '轻聊各自的小偏好与作息' },
-    { title: `${city}周末看展或逛老街市集的松弛感`, tag: '文娱', angle: '问她周末更爱出门还是宅家' },
-    { title: `最近适合在${city}夜色里循环的老歌单`, tag: '文娱', angle: '交换一首最近单曲循环的歌' },
+    { scope: '国内', title: `${month}月南北温差拉大穿衣层次热议`, tag: '应季', angle: '换季早晚温差成全国日常焦点' },
+    { scope: '国内', title: `${season}街头热饮与时令小吃风潮`, tag: '寻味', angle: '应季现做热食与低糖茶饮受关注' },
+    { scope: '国内', title: '周末老城慢游与城市步道热度走高', tag: '街区', angle: '松弛感城市漫步成周末主流选择' },
+    { scope: '国内', title: '近期民生出行与职场作息节奏热议', tag: '共鸣', angle: '公共出行效率与下班减压话题关注度高' },
+    { scope: '国内', title: '近期院线口碑片与线下小剧场回暖', tag: '文娱', angle: '轻量文化消费与周末观演持续升温' },
+    { scope: '当地', title: `${city}${weatherDesc}出行穿衣与体感提醒`, tag: '应季', angle: `${deltaSignal}` },
+    { scope: '当地', title: `${city}入夜人气旺的特色小炒与热汤`, tag: '寻味', angle: '本地老饕常去的应季烟火风味' },
+    { scope: '当地', title: `傍晚去${city}江边老街与公园散步`, tag: '街区', angle: '适合日常慢走放空的本地去处' },
+    { scope: '当地', title: `${city}早晚高峰通勤体感与下班节奏`, tag: '共鸣', angle: '本地日常出行与城内民生关注点' },
+    { scope: '当地', title: `${city}周末展馆市集与本地文化地标`, tag: '文娱', angle: '轻松好逛的本地休闲文化去处' },
   ];
 }
 

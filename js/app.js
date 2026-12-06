@@ -1058,7 +1058,7 @@ function renderLocalView() {
   if (boardItems.length === 0) {
     hotContainer.innerHTML = `
       <div style="padding:10px 0;font-size:13px;color:var(--ink-muted);line-height:1.55;">
-        点右上「刷新热榜」，整理 10 条${esc(partnerCity)}本地聊天热榜。
+        点右上「刷新热榜」，整理 10 条国内与${esc(partnerCity)}热榜。
       </div>`;
   } else {
     hotContainer.innerHTML = boardItems
@@ -1066,6 +1066,10 @@ function renderLocalView() {
       .map((item, idx) => {
         const rank = String(idx + 1).padStart(2, '0');
         const isPinned = pinnedList.includes(item.title);
+        const isNational = item.scope === '国内' || item.scope === '全国';
+        const badgeClass = isNational ? 'accent' : 'city';
+        const scopePrefix = isNational ? '国内' : item.scope ? partnerCity : '';
+        const badgeText = scopePrefix && item.tag ? `${scopePrefix}·${item.tag}` : scopePrefix || item.tag || '';
         return `
         <div class="hot-list-row">
           <span class="hot-rank-num ${idx < 3 ? 'top' : ''}">${rank}</span>
@@ -1074,7 +1078,7 @@ function renderLocalView() {
               ${esc(item.title)}
             </a>
             <div class="hot-row-meta">
-              ${item.tag ? `<span class="hot-badge city">${esc(item.tag)}</span>` : ''}
+              ${badgeText ? `<span class="hot-badge ${badgeClass}">${esc(badgeText)}</span>` : ''}
               ${item.angle ? `<span>${esc(item.angle)}</span>` : ''}
             </div>
           </div>
@@ -1108,7 +1112,8 @@ function renderLocalView() {
         inp.value = item.title;
         autoResizeTextarea(inp);
         switchTab('view-tree');
-        handleGenerateTree(`${partnerCity}热榜：${item.title}`, item.angle || `围绕「${item.title}」自然展开微信聊天`);
+        const scopeLabel = item.scope === '国内' || item.scope === '全国' ? '国内热榜' : `${partnerCity}热榜`;
+        handleGenerateTree(`${scopeLabel}：${item.title}`, item.angle || `围绕「${item.title}」自然展开微信聊天`);
       });
     });
   }
@@ -1871,6 +1876,7 @@ async function handleRefreshCityBoard() {
       const seen = new Set();
       items = rawItems
         .map((it) => ({
+          scope: String(it?.scope || '').trim(),
           title: String(it?.title || '').trim(),
           tag: String(it?.tag || '').trim(),
           angle: String(it?.angle || '').trim(),
@@ -1882,7 +1888,7 @@ async function handleRefreshCityBoard() {
         })
         .slice(0, 10);
       if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
-      showToast(`已整理 ${items.length} 条${partnerCity}热榜`);
+      showToast(`已整理 ${items.length} 条国内与${partnerCity}热榜`);
     } else {
       const partnerWeather =
         partnerCity === myCity ? state.localIntelCache.myWeather : state.localIntelCache.partnerWeather;
