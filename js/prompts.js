@@ -475,7 +475,7 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
   };
 }
 
-export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, liveFeeds = null, excludeTitles = [] }) {
+export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, liveFeeds = null, searchMode = 'external_feeds', excludeTitles = [] }) {
   const timeInfo = getTimeContext();
   const ctx = formatContextSummary(myProfile, partner, localIntel);
 
@@ -501,6 +501,18 @@ export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, liveFe
     ? liveFeeds.cityShows.map((x) => `- ${x}`).join('\n')
     : '- 暂未获取到明确近期演出资讯（严禁虚构场次日期，可改写本地文化地标或休闲消遣）';
 
+  const localRetrievalSection =
+    searchMode === 'native_search'
+      ? `【当地实时联网检索任务（已开启联网搜索）】
+- 请主动联网搜索「${ctx.partnerCity}」近期真实本地热点新闻、市政交通或公共突发动态（用于当地「共鸣」维度）
+- 请主动联网搜索「${ctx.partnerCity}」近期或即将举办的演唱会、音乐节、Livehouse、话剧/脱口秀等真实演出排期（优先用于当地「文娱」维度）
+- 只采信近期或即将发生的真实资讯，严禁引用往年旧闻，也严禁编造未查证的日期或嘉宾`
+      : `【${ctx.partnerCity}近期实时新闻参考】
+${cityNewsBlock}
+
+【${ctx.partnerCity}近期演唱会/音乐节/演出资讯（当地文娱优先采用）】
+${cityShowsBlock}`;
+
   const userPrompt = `请参考百度热搜、微博热搜、抖音热榜及当地实时新闻演出资讯，编制 10 条今日热榜：5 条国内热榜 + 5 条「${ctx.partnerCity}」当地热榜。
 
 【时空与气象】
@@ -513,11 +525,7 @@ export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, liveFe
 - 微博热搜：${weiboLine}
 - 抖音热榜：${douyinLine}
 
-【${ctx.partnerCity}近期实时新闻参考】
-${cityNewsBlock}
-
-【${ctx.partnerCity}近期演唱会/音乐节/演出资讯（当地文娱优先采用）】
-${cityShowsBlock}
+${localRetrievalSection}
 
 【当地已核实真实地点】
 - ${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（严禁虚构，只聊真实街区或菜系品类）'}

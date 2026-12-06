@@ -41,6 +41,7 @@ import {
   LLM_PROVIDERS,
   callLLM,
   getProviderConfig,
+  resolveHotBoardStrategy,
   testConnection,
 } from './llm.js';
 
@@ -1051,7 +1052,9 @@ function renderLocalView() {
   const board = intel?.cityBoards?.[partnerCity] || { updatedAt: '', items: [] };
   const boardItems = Array.isArray(board.items) ? board.items : [];
   const timeTip = board.updatedAt ? board.updatedAt.replace('T', ' ').slice(5, 16) : '';
-  document.getElementById('city-board-time').textContent = timeTip;
+  document.getElementById('city-board-time').textContent = timeTip
+    ? `${board.mode === 'native_search' ? '联网 · ' : ''}${timeTip}`
+    : '';
 
   const pinnedList = intel?.pinnedHotspots || [];
   const hotContainer = document.getElementById('city-hot-list');
@@ -1865,18 +1868,77 @@ async function handleRefreshCityBoard() {
 
   try {
     let items;
+    const strategy = resolveHotBoardStrategy(state.settings);
+    let usedMode = strategy.mode;
+    let usedLabel = strategy.label;
+
     if (hasApiKey()) {
-      if (label) label.textContent = '抓取热榜...';
-      const liveFeeds = await fetchLiveHotFeeds(partnerCity);
-      if (label) label.textContent = '整理中...';
-      const messages = buildCityHotBoardPrompt({
-        myProfile: state.myProfile,
-        partner,
-        localIntel: state.localIntelCache,
-        liveFeeds,
-        excludeTitles,
-      });
-      const res = await callLLM({ messages, settings: state.settings, temperature: 0.7, maxTokens: 1600 });
+      let res;
+      if (strategy.mode === 'native_search') {
+        if (label) label.textContent = '抓取热榜...';
+        const nationalFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: false });
+        if (label) label.textContent = '联网整理中...';
+        const messages = buildCityHotBoardPrompt({
+          myProfile: state.myProfile,
+          partner,
+          localIntel: state.localIntelCache,
+          liveFeeds: nationalFeeds,
+          searchMode: 'native_search',
+          excludeTitles,
+        });
+        try {
+          res = await callLLM({
+            messages,
+            settings: strategy.effectiveSettings,
+            searchType: strategy.searchType,
+            temperature: 0.7,
+            maxTokens: 1600,
+          });
+        } catch (searchErr) {
+          if (/(401|402|429|API Key|余额|密钥|权限)/i.test(searchErr?.message || '')) {
+            throw searchErr;
+          }
+          usedMode = 'external_feeds';
+          usedLabel = state.settings.model || 'DeepSeek';
+          if (label) label.textContent = '降级整理中...';
+          const fallbackFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
+          const fallbackMessages = buildCityHotBoardPrompt({
+            myProfile: state.myProfile,
+            partner,
+            localIntel: state.localIntelCache,
+            liveFeeds: fallbackFeeds,
+            searchMode: 'external_feeds',
+            excludeTitles,
+          });
+          res = await callLLM({
+            messages: fallbackMessages,
+            settings: state.settings,
+            searchType: 'none',
+            temperature: 0.7,
+            maxTokens: 1600,
+          });
+        }
+      } else {
+        if (label) label.textContent = '抓取热榜...';
+        const liveFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
+        if (label) label.textContent = '整理中...';
+        const messages = buildCityHotBoardPrompt({
+          myProfile: state.myProfile,
+          partner,
+          localIntel: state.localIntelCache,
+          liveFeeds,
+          searchMode: 'external_feeds',
+          excludeTitles,
+        });
+        res = await callLLM({
+          messages,
+          settings: state.settings,
+          searchType: 'none',
+          temperature: 0.7,
+          maxTokens: 1600,
+        });
+      }
+
       const rawItems = Array.isArray(res?.items) ? res.items : [];
       const seen = new Set();
       items = rawItems
@@ -1893,7 +1955,11 @@ async function handleRefreshCityBoard() {
         })
         .slice(0, 10);
       if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
-      showToast(liveFeeds?.totalCount > 0 ? `已结合实时热榜整理 ${items.length} 条热榜` : `已整理 ${items.length} 条国内与${partnerCity}热榜`);
+      showToast(
+        usedMode === 'native_search'
+          ? `${usedLabel}已整理 ${items.length} 条热榜`
+          : `实时热榜 + ${usedLabel} 已整理 ${items.length} 条热榜`
+      );
     } else {
       const partnerWeather =
         partnerCity === myCity ? state.localIntelCache.myWeather : state.localIntelCache.partnerWeather;
@@ -1904,6 +1970,7 @@ async function handleRefreshCityBoard() {
     state.localIntelCache.cityBoards = state.localIntelCache.cityBoards || {};
     state.localIntelCache.cityBoards[partnerCity] = {
       updatedAt: new Date().toISOString(),
+      mode: hasApiKey() ? usedMode : 'demo',
       items,
     };
     markProfileMutated();

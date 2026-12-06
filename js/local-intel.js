@@ -420,15 +420,15 @@ async function fetchRecentCityNews(query, maxAgeDays = 60, limit = 8) {
   return out;
 }
 
-export async function fetchLiveHotFeeds(cityName) {
+export async function fetchLiveHotFeeds(cityName, { includeCityNews = true } = {}) {
   const city = normalizeCityName(cityName || '赣州');
   const [baidu, weibo, douyin, cityNews, cityShowsA, cityShowsB] = await Promise.all([
     fetchPlatformHot('https://v2.xxapi.cn/api/baiduhot', 'https://60s.viki.moe/v2/baidu/hot', 12),
     fetchPlatformHot('https://v2.xxapi.cn/api/weibohot', 'https://60s.viki.moe/v2/weibo', 12),
     fetchPlatformHot('https://v2.xxapi.cn/api/douyinhot', 'https://60s.viki.moe/v2/douyin', 12),
-    fetchRecentCityNews(city, 60, 8),
-    fetchRecentCityNews(`${city} 演唱会 音乐节`, 75, 6),
-    fetchRecentCityNews(`${city} 演出`, 60, 6),
+    includeCityNews ? fetchRecentCityNews(city, 60, 8) : Promise.resolve([]),
+    includeCityNews ? fetchRecentCityNews(`${city} 演唱会 音乐节`, 75, 6) : Promise.resolve([]),
+    includeCityNews ? fetchRecentCityNews(`${city} 演出`, 60, 6) : Promise.resolve([]),
   ]);
 
   const showSeen = new Set();

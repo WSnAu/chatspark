@@ -127,7 +127,53 @@ export function parseStrictJSON(rawText) {
   }
 }
 
-async function callGeminiDirect({ messages, settings, temperature, maxTokens }) {
+export function resolveHotBoardStrategy(settings) {
+  const providerId = settings?.provider || 'deepseek';
+  const baseUrl = settings?.apiBaseUrl || '';
+  const model = String(settings?.model || '').trim();
+
+  if (providerId === 'dashscope' || /dashscope\.aliyuncs\.com/i.test(baseUrl)) {
+    const useModel = /^qwen/i.test(model) && !/qwen-long/i.test(model) ? model : 'qwen-plus';
+    return {
+      mode: 'native_search',
+      searchType: 'dashscope',
+      effectiveSettings: { ...settings, model: useModel },
+      label: useModel === model ? `${useModel} 联网` : `百炼 ${useModel} 联网`,
+    };
+  }
+  if (providerId === 'gemini' || /generativelanguage\.googleapis\.com/i.test(baseUrl)) {
+    return {
+      mode: 'native_search',
+      searchType: 'gemini',
+      effectiveSettings: settings,
+      label: 'Gemini 联网',
+    };
+  }
+  if (providerId === 'zhipu' || /open\.bigmodel\.cn/i.test(baseUrl)) {
+    return {
+      mode: 'native_search',
+      searchType: 'zhipu',
+      effectiveSettings: settings,
+      label: '智谱 GLM 联网',
+    };
+  }
+  if ((providerId === 'openrouter' || /openrouter\.ai/i.test(baseUrl)) && /:online$/i.test(model)) {
+    return {
+      mode: 'native_search',
+      searchType: 'openrouter_online',
+      effectiveSettings: settings,
+      label: `${model} 联网`,
+    };
+  }
+  return {
+    mode: 'external_feeds',
+    searchType: 'none',
+    effectiveSettings: settings,
+    label: model || 'DeepSeek',
+  };
+}
+
+async function callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch = false }) {
   const apiKey = (settings.apiKey || '').trim();
   const base = (settings.apiBaseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
   const model = (settings.model || 'gemini-2.5-flash').trim();
@@ -153,6 +199,9 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens }) 
   if (systemParts.length > 0) {
     payload.systemInstruction = { parts: systemParts };
   }
+  if (enableWebSearch) {
+    payload.tools = [{ google_search: {} }];
+  }
 
   let res;
   try {
@@ -160,7 +209,7 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens }) 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(enableWebSearch ? 65000 : 45000),
     });
   } catch (err) {
     if (err.name === 'TimeoutError') throw new Error('请求超时，请检查手机网络后再试');
@@ -191,7 +240,7 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens }) 
   return text;
 }
 
-async function callOpenAIDirect({ messages, settings, temperature, maxTokens }) {
+async function callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType = 'none' }) {
   const apiKey = (settings.apiKey || '').trim();
   const endpoint = normalizeChatEndpoint(settings.apiBaseUrl);
   const model = (settings.model || 'deepseek-chat').trim();
@@ -205,6 +254,12 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens }) 
   if (!/reasoner/i.test(model)) {
     payload.temperature = temperature;
   }
+  if (searchType === 'dashscope') {
+    payload.enable_search = true;
+    payload.search_options = { forced_search: true, search_strategy: 'turbo' };
+  } else if (searchType === 'zhipu') {
+    payload.tools = [{ type: 'web_search', web_search: { enable: true, search_result: false } }];
+  }
 
   let res;
   try {
@@ -215,7 +270,7 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens }) 
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(searchType !== 'none' ? 65000 : 45000),
     });
   } catch (err) {
     if (err.name === 'TimeoutError') {
@@ -254,7 +309,7 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens }) 
   return content;
 }
 
-export async function callLLM({ messages, settings, temperature = 0.8, maxTokens = 1800, expectJson = true }) {
+export async function callLLM({ messages, settings, temperature = 0.8, maxTokens = 1800, expectJson = true, searchType = 'none' }) {
   const apiKey = (settings.apiKey || '').trim();
   if (!apiKey) {
     throw new Error('请先在右上角设置中输入你的 API Key');
@@ -263,8 +318,8 @@ export async function callLLM({ messages, settings, temperature = 0.8, maxTokens
   const isGemini = provider.protocol === 'gemini' || /generativelanguage\.googleapis\.com/i.test(settings.apiBaseUrl || '');
 
   const rawContent = isGemini
-    ? await callGeminiDirect({ messages, settings, temperature, maxTokens })
-    : await callOpenAIDirect({ messages, settings, temperature, maxTokens });
+    ? await callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch: searchType === 'gemini' })
+    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType });
 
   return expectJson ? parseStrictJSON(rawContent) : rawContent;
 }
