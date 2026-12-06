@@ -86,13 +86,13 @@ def assert_editorial_ui_and_pwa_audit():
         "btn-pick-my-city",
         "btn-pick-partner-city",
         "city-board-heading",
-        "snssdk1128://search",
-        "btn-paste-clipboard-board",
+        "btn-refresh-city-board",
+        "city-hot-list",
     ):
         assert token in html, f"index.html missing token: {token}"
 
     assert 'href="/' not in html and 'src="/' not in html, "index.html contains root-absolute asset paths"
-    for removed in ("data-hot-tab", "私人备忘与记忆小事", "气候 · 抖音本地热点 · 真实去处"):
+    for removed in ("data-hot-tab", "私人备忘与记忆小事", "气候 · 抖音本地热点 · 真实去处", "snssdk1128://search", "btn-paste-clipboard-board", "custom-hotspot-input"):
         assert removed not in html, f"index.html still contains removed clutter: {removed}"
 
     emoji_re = re.compile(r"[\U0001F300-\U0001FAFF]")
@@ -130,11 +130,12 @@ def assert_editorial_ui_and_pwa_audit():
     for sym in ("diffMyProfile", "diffPartnerProfile", "recordChangeLog"):
         assert f"export function {sym}" in storage_js, f"js/storage.js missing export {sym}"
 
-    with open(os.path.join(ROOT_DIR, "js/local-intel.js"), "r", encoding="utf-8") as fh:
-        intel_js = fh.read()
-    assert "export function parseDouyinCityBoardText" in intel_js, "js/local-intel.js missing parseDouyinCityBoardText"
+    with open(os.path.join(ROOT_DIR, "js/prompts.js"), "r", encoding="utf-8") as fh:
+        prompts_js = fh.read()
+    for sym in ("buildCityHotBoardPrompt", "buildDemoCityHotBoard"):
+        assert f"export function {sym}" in prompts_js, f"js/prompts.js missing export {sym}"
 
-    print("[PASS] Editorial UI audit, Douyin App launch, OCR board parser & zero-proxy JS checks")
+    print("[PASS] Editorial UI audit, AI city hot board rules & zero-proxy JS checks")
 
 
 def assert_es_modules_and_syntax():

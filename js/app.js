@@ -16,19 +16,19 @@ import {
 } from './storage.js';
 import {
   CHINA_PRESET_CITIES,
-  DOUYIN_APP_SEARCH_SCHEME,
   buildDouyinSearchUrl,
   buildWeatherContrast,
   fetchLocalWeatherDelta,
   geocodeCity,
   locateCurrentDevice,
   normalizeCityName,
-  parseDouyinCityBoardText,
   refreshFullLocalIntel,
   resolveCityCoords,
 } from './local-intel.js';
 import {
+  buildCityHotBoardPrompt,
   buildDailyTopicsPrompt,
+  buildDemoCityHotBoard,
   buildDemoDailyTopics,
   buildDemoExpandedNode,
   buildDemoTopicTree,
@@ -1044,26 +1044,25 @@ function renderLocalView() {
     contrastEl.classList.add('hidden');
   }
 
-  // Partner city billboard ONLY (user-imported from Douyin App)
-  document.getElementById('city-board-heading').textContent = `${partnerCity}市榜`;
-  document.getElementById('link-open-douyin-app').href = DOUYIN_APP_SEARCH_SCHEME;
+  // AI-curated city hot board (10 items per manual refresh)
+  document.getElementById('city-board-heading').textContent = `${partnerCity}热榜`;
 
   const board = intel?.cityBoards?.[partnerCity] || { updatedAt: '', items: [] };
   const boardItems = Array.isArray(board.items) ? board.items : [];
   const timeTip = board.updatedAt ? board.updatedAt.replace('T', ' ').slice(5, 16) : '';
-  document.getElementById('douyin-meta-line').textContent = timeTip;
-  document.getElementById('btn-clear-city-board').classList.toggle('hidden', boardItems.length === 0);
+  document.getElementById('city-board-time').textContent = timeTip;
 
   const pinnedList = intel?.pinnedHotspots || [];
-  const hotContainer = document.getElementById('douyin-hot-list');
+  const hotContainer = document.getElementById('city-hot-list');
 
   if (boardItems.length === 0) {
     hotContainer.innerHTML = `
       <div style="padding:10px 0;font-size:13px;color:var(--ink-muted);line-height:1.55;">
-        暂无「${esc(partnerCity)}市榜」。点右上「打开抖音」进「${esc(partnerCity)}榜」截屏拷贝文字，点下方按钮一键换榜。
+        点右上「刷新热榜」，整理 10 条${esc(partnerCity)}本地聊天热榜。
       </div>`;
   } else {
     hotContainer.innerHTML = boardItems
+      .slice(0, 10)
       .map((item, idx) => {
         const rank = String(idx + 1).padStart(2, '0');
         const isPinned = pinnedList.includes(item.title);
@@ -1074,12 +1073,14 @@ function renderLocalView() {
             <a class="hot-row-title" href="${esc(buildDouyinSearchUrl(item.title))}" target="_blank" rel="noopener noreferrer">
               ${esc(item.title)}
             </a>
-            ${item.hotValue ? `<div class="hot-row-meta"><span class="tabular-nums">${esc(item.hotValue)}</span></div>` : ''}
+            <div class="hot-row-meta">
+              ${item.tag ? `<span class="hot-badge city">${esc(item.tag)}</span>` : ''}
+              ${item.angle ? `<span>${esc(item.angle)}</span>` : ''}
+            </div>
           </div>
           <div class="hot-row-actions">
             <button type="button" class="mini-pill-btn ${isPinned ? 'selected' : ''}" data-pin-hotspot="${esc(item.title)}">${isPinned ? '已选' : '选用'}</button>
-            <button type="button" class="mini-pill-btn" data-chat-hotspot="${esc(item.title)}">去聊</button>
-            <button type="button" class="ghost-btn danger" data-del-board-item="${idx}" aria-label="删除" style="padding:0 6px;min-width:34px;">×</button>
+            <button type="button" class="mini-pill-btn" data-chat-hotspot="${idx}">去聊</button>
           </div>
         </div>`;
       })
@@ -1100,24 +1101,14 @@ function renderLocalView() {
 
     hotContainer.querySelectorAll('[data-chat-hotspot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const title = btn.getAttribute('data-chat-hotspot');
+        const idx = Number(btn.getAttribute('data-chat-hotspot'));
+        const item = boardItems[idx];
+        if (!item) return;
         const inp = document.getElementById('tree-topic-input');
-        inp.value = `刷抖音${partnerCity}榜看到「${title}」，自然聊两句`;
+        inp.value = item.title;
         autoResizeTextarea(inp);
         switchTab('view-tree');
-        handleGenerateTree(`${partnerCity}市榜：${title}`, `用“刷抖音${partnerCity}榜看到”的日常口吻自然切入`);
-      });
-    });
-
-    hotContainer.querySelectorAll('[data-del-board-item]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.getAttribute('data-del-board-item'));
-        const cur = state.localIntelCache.cityBoards?.[partnerCity];
-        if (!cur || !Array.isArray(cur.items)) return;
-        cur.items.splice(idx, 1);
-        markProfileMutated();
-        saveState(state);
-        renderLocalView();
+        handleGenerateTree(`${partnerCity}热榜：${item.title}`, item.angle || `围绕「${item.title}」自然展开微信聊天`);
       });
     });
   }
@@ -1852,74 +1843,72 @@ function bindEvents() {
   document.getElementById('btn-pick-partner-city').addEventListener('click', () => openCityPickerSheet('partner'));
   document.getElementById('btn-refresh-intel').addEventListener('click', () => handleRefreshIntel());
 
-  function importBoardFromText(rawText, mode = 'auto') {
-    const partnerCity = normalizeCityName(getActiveProfile(state).city || state.myProfile.city || '赣州');
-    const parsed = parseDouyinCityBoardText(rawText, partnerCity);
-    if (parsed.length === 0) {
-      showToast('未识别到有效热词，请核对后重试');
-      return false;
+async function handleRefreshCityBoard() {
+  const btn = document.getElementById('btn-refresh-city-board');
+  const icon = document.getElementById('icon-refresh-board');
+  const label = btn?.querySelector('span');
+  const partner = getActiveProfile(state);
+  const myCity = normalizeCityName(state.myProfile.city || '赣州');
+  const partnerCity = normalizeCityName(partner.city || myCity);
+  const existing = state.localIntelCache.cityBoards?.[partnerCity]?.items || [];
+  const excludeTitles = existing.map((x) => x.title).filter(Boolean);
+
+  if (btn) btn.disabled = true;
+  if (label) label.textContent = '整理中...';
+  icon?.classList.add('spin');
+
+  try {
+    let items;
+    if (hasApiKey()) {
+      const messages = buildCityHotBoardPrompt({
+        myProfile: state.myProfile,
+        partner,
+        localIntel: state.localIntelCache,
+        excludeTitles,
+      });
+      const res = await callLLM({ messages, settings: state.settings, temperature: 0.85, maxTokens: 1600 });
+      const rawItems = Array.isArray(res?.items) ? res.items : [];
+      const seen = new Set();
+      items = rawItems
+        .map((it) => ({
+          title: String(it?.title || '').trim(),
+          tag: String(it?.tag || '').trim(),
+          angle: String(it?.angle || '').trim(),
+        }))
+        .filter((it) => {
+          if (!it.title || seen.has(it.title)) return false;
+          seen.add(it.title);
+          return true;
+        })
+        .slice(0, 10);
+      if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
+      showToast(`已整理 ${items.length} 条${partnerCity}热榜`);
+    } else {
+      const partnerWeather =
+        partnerCity === myCity ? state.localIntelCache.myWeather : state.localIntelCache.partnerWeather;
+      items = buildDemoCityHotBoard({ partnerCity, weather: partnerWeather });
+      showToast('未填 Key，当前为示例热榜');
     }
 
     state.localIntelCache.cityBoards = state.localIntelCache.cityBoards || {};
-    const existing = state.localIntelCache.cityBoards[partnerCity]?.items || [];
-    const nowIso = new Date().toISOString();
-
-    if (mode === 'replace' || parsed.length >= 3) {
-      state.localIntelCache.cityBoards[partnerCity] = {
-        updatedAt: nowIso,
-        items: parsed.slice(0, 20),
-      };
-      showToast(`已换新「${partnerCity}市榜」（${parsed.length} 条）`);
-    } else {
-      const seen = new Set(parsed.map((x) => x.title));
-      const merged = [...parsed, ...existing.filter((x) => !seen.has(x.title))].slice(0, 20);
-      state.localIntelCache.cityBoards[partnerCity] = {
-        updatedAt: nowIso,
-        items: merged,
-      };
-      showToast(`已记入${partnerCity}市榜`);
-    }
-
+    state.localIntelCache.cityBoards[partnerCity] = {
+      updatedAt: new Date().toISOString(),
+      items,
+    };
     markProfileMutated();
     saveState(state);
     renderLocalView();
     renderStaleIndicator();
-    return true;
+  } catch (err) {
+    showToast(err.message || '整理热榜失败', 3600);
+  } finally {
+    if (btn) btn.disabled = false;
+    if (label) label.textContent = '刷新热榜';
+    icon?.classList.remove('spin');
   }
+}
 
-  document.getElementById('btn-paste-clipboard-board').addEventListener('click', async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text || !text.trim()) {
-        showToast('剪贴板为空，请先去抖音拷贝市榜文字');
-        return;
-      }
-      importBoardFromText(text, 'replace');
-    } catch {
-      showToast('请长按下方输入框粘贴，再点「记入」');
-      document.getElementById('custom-hotspot-input').focus();
-    }
-  });
-
-  document.getElementById('btn-clear-city-board').addEventListener('click', () => {
-    const partnerCity = normalizeCityName(getActiveProfile(state).city || state.myProfile.city || '赣州');
-    if (state.localIntelCache.cityBoards?.[partnerCity]) {
-      delete state.localIntelCache.cityBoards[partnerCity];
-      markProfileMutated();
-      saveState(state);
-      renderLocalView();
-      renderStaleIndicator();
-      showToast(`已清空${partnerCity}市榜`);
-    }
-  });
-
-  document.getElementById('btn-add-custom-hotspot').addEventListener('click', () => {
-    const inp = document.getElementById('custom-hotspot-input');
-    if (importBoardFromText(inp.value, 'auto')) {
-      inp.value = '';
-      autoResizeTextarea(inp);
-    }
-  });
+  document.getElementById('btn-refresh-city-board').addEventListener('click', handleRefreshCityBoard);
 
   document.getElementById('btn-add-custom-spot').addEventListener('click', () => {
     const inp = document.getElementById('custom-spot-input');

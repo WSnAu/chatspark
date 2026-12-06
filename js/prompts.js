@@ -5,6 +5,8 @@ import { STAGE_LABELS, TONE_LABELS } from './storage.js';
 function getTimeContext() {
   const now = new Date();
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const month = now.getMonth() + 1;
+  const season = month >= 3 && month <= 5 ? '春季' : month >= 6 && month <= 8 ? '夏季' : month >= 9 && month <= 11 ? '秋季' : '冬季';
   const hour = now.getHours();
   let period = '白天';
   if (hour < 9) period = '早晨出门前';
@@ -15,6 +17,8 @@ function getTimeContext() {
   else period = '睡前松弛时段';
   return {
     dateStr: now.toLocaleDateString('zh-CN'),
+    month,
+    season,
     weekday: weekdays[now.getDay()],
     hour,
     period,
@@ -82,7 +86,7 @@ export function buildDailyTopicsPrompt({ myProfile, partner, localIntel, scope, 
 1. 【拒绝审讯式查户口】：不要连发“吃了吗/在干嘛/周末干嘛”式的问答。先给出一个真实的小画面或观察，再留一个低压力接话口。
 2. 【双城差异意识】：如果本人与对象不在同一个城市，绝对不能混淆两地天气和热点。本人感受的是本城天气，关心她或聊本地活动时要围绕「她所在的市」。
 3. 【敏感捕捉近期资料变化】：下方「近期资料变化」记录了用户刚刚修改的本人或对象信息（如换了城市、阶段变化、新增兴趣/口味/忌讳、新记下的小事）。生成开场时务必自然体现这些新变化，切忌输出过期信息。
-4. 【零虚构地点与自然口吻】：绝不编造店名，引用市榜热点时要像真人随口一提（“刚刷抖音${ctx.partnerCity}榜看到…”），不要像新闻播报。保持“${toneName}”的真人微信语感，18~65 字，不使用 Emoji。
+4. 【零虚构地点与自然口吻】：绝不编造店名，引用热榜话题时要像真人随口一聊（“这两天同城大家都在聊…”），不要像新闻播报。保持“${toneName}”的真人微信语感，18~65 字，不使用 Emoji。
 5. 【严格返回 JSON】：只输出合法 JSON 对象。`;
 
   const userPrompt = `请生成 5 个今天的微信开场建议。
@@ -319,8 +323,8 @@ export function buildDemoDailyTopics({ myProfile, partner, localIntel, scope }) 
       category: `${partnerCity}市榜`,
       isLocal: true,
       title: `聊起「${firstHotspot.slice(0, 12)}」`,
-      opener: `昨晚刷抖音${partnerCity}榜老看到「${firstHotspot}」，你平时周末去过那边吗，还是本地人一般都躲着人多去别处逛？`,
-      whyItWorks: `用「${partnerCity}市榜」正在热议的事自然请教当地人的真实感受，轻松不生硬。`,
+      opener: `最近同城热榜上总看到「${firstHotspot}」，你平时周末去过那边吗，还是本地人一般都躲着人多去别处逛？`,
+      whyItWorks: `借「${partnerCity}热榜」里的日常话题自然请教当地人的真实感受，轻松不生硬。`,
       linkedHook: firstHotspot,
       riskGuard: { level: 'green', tip: '保持随口一聊的语气，别像背新闻标题' },
     },
@@ -470,3 +474,80 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
     nextPivot: '如果她继续热聊，下轮就可以自然顺到下次见面的轻邀约。',
   };
 }
+
+export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, excludeTitles = [] }) {
+  const timeInfo = getTimeContext();
+  const ctx = formatContextSummary(myProfile, partner, localIntel);
+  const stageName = STAGE_LABELS[partner.stage] || '熟悉好感';
+
+  const systemPrompt = `你是一位熟悉中国各地市井烟火与相亲聊天的城市生活编辑。请严格按规则为目标城市编制 10 条「适合发微信拉近距离」的城市热榜。
+核心铁律：
+1. 【严格 10 条 · 五维均衡】：必须输出恰好 10 条互不重复的城市话题，均匀覆盖 5 个维度（每类 2 条）：
+   - 应季（结合当前月份、季节风物与实测天气/温差）
+   - 寻味（当地真实特色菜系、应季小吃、夜宵或咖啡茶饮氛围，贴合她口味；严禁虚构不存在的具体店名）
+   - 街区（当地真实知名的街区、江边、公园、市集或已核实周边去处，适合散步或周末逛）
+   - 共鸣（本地人秒懂的通勤节奏、天气体感、下班生活小确幸或轻吐槽）
+   - 文娱（当地文化地标、博物馆/展馆、演出氛围或松弛消遣，贴合她兴趣并严格避开雷区）
+2. 【防编造铁律】：绝不捏造虚假突发新闻、虚假明星活动日期、虚假网红店名或负面灾难社会事件。只能引用当地真实风物、地理地标、实测天气或下方已核实地点。
+3. 【热榜标题质感】：每条标题 10~20 字，精炼像城市生活热搜词，不带 Emoji、不写成新闻通稿或鸡汤。
+4. 【严格返回 JSON】：只输出合法 JSON 对象，不要附加解释。`;
+
+  const userPrompt = `请为「${ctx.partnerCity}」编制 10 条今日城市聊天热榜。
+
+【时空与气象】
+- 当前日期：${timeInfo.dateStr} ${timeInfo.weekday}（${timeInfo.month}月 · ${timeInfo.season}）
+- 目标城市：${ctx.partnerCity} ${partner.district || ''}
+- 该城实测天气：${ctx.partnerWeatherLine}
+- 我方所在城市：${ctx.myCity}（${ctx.contrastLine}）
+
+【已核实真实地点】
+- ${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（严禁虚构，只聊真实街区或菜系品类）'}
+
+【对象偏好参考】
+- ${partner.name}（${stageName}）
+- 口味偏好：${(partner.foodPrefs || []).join('、') || '暂无'}
+- 兴趣爱好：${(partner.interests || []).join('、') || '暂无'}
+- 绝对雷区（严禁涉及）：${(partner.taboos || []).join('、') || '无'}
+- 近期资料变动：${ctx.partnerChanges.slice(0, 4).join('；') || '无'}
+
+${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不要重复以下标题：\n- ${excludeTitles.join('\n- ')}` : ''}
+
+严格输出 JSON：
+{
+  "items": [
+    {
+      "title": "10到20字城市生活热榜标题",
+      "tag": "应季 | 寻味 | 街区 | 共鸣 | 文娱",
+      "angle": "18字以内的自然切入提示"
+    }
+  ]
+}`;
+
+  return [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ];
+}
+
+export function buildDemoCityHotBoard({ partnerCity = '赣州', weather }) {
+  const city = normalizeCityName(partnerCity || '赣州');
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const season = month >= 3 && month <= 5 ? '春天' : month >= 6 && month <= 8 ? '夏天' : month >= 9 && month <= 11 ? '秋天' : '冬天';
+  const weatherDesc = weather ? `${weather.currentTemp}°C ${weather.currentDesc}` : `${season}早晚微凉`;
+  const deltaSignal = (weather?.deltaSignals?.[0] || `${city}早晚温差渐显`).replace(/（[^）]*）/g, '');
+
+  return [
+    { title: `${city}${weatherDesc}出门穿衣指南`, tag: '应季', angle: '分享今天差点穿错的感受' },
+    { title: `${city}${deltaSignal}时的热饮时刻`, tag: '应季', angle: '聊各自天冷最爱喝的热饮' },
+    { title: `${city}下班后最解压的一碗热汤或小炒`, tag: '寻味', angle: '顺带请教她平时偏好的口味' },
+    { title: `${month}月${city}街头时令果茶与点心`, tag: '寻味', angle: '分享路过看见的小吃馋虫' },
+    { title: `傍晚去${city}江边或老街散步吹风`, tag: '街区', angle: '聊聊各自喜欢的散步路线' },
+    { title: `周末${city}人少又安静的散心公园`, tag: '街区', angle: '为后续顺势约出门探路' },
+    { title: `${city}打工人傍晚五点半的放空瞬间`, tag: '共鸣', angle: '发一句刚收工的松弛日常' },
+    { title: `在${city}生活最舍不得换掉的小习惯`, tag: '共鸣', angle: '轻聊各自的小偏好与作息' },
+    { title: `${city}周末看展或逛老街市集的松弛感`, tag: '文娱', angle: '问她周末更爱出门还是宅家' },
+    { title: `最近适合在${city}夜色里循环的老歌单`, tag: '文娱', angle: '交换一首最近单曲循环的歌' },
+  ];
+}
+

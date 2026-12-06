@@ -217,28 +217,23 @@
         <div class="contrast-banner hidden" id="local-weather-contrast"></div>
       </div>
 
-      <!-- 严格对应对象所在市的「XX市榜」 -->
-      <div class="paper-card">
+      <!-- AI 按规则编制的「XX热榜」（每次手动刷新 10 条） -->
+      <div class="paper-card" id="city-board-card">
         <div class="douyin-toolbar">
           <div>
-            <h2 class="section-bar-title" id="city-board-heading" style="font-size:18px;">赣州市榜</h2>
-            <div class="section-bar-meta" id="douyin-meta-line"></div>
+            <h2 class="section-bar-title" id="city-board-heading" style="font-size:18px;">赣州热榜</h2>
+            <div class="section-bar-meta" id="city-board-time"></div>
           </div>
-          <a id="link-open-douyin-app" class="outline-btn" href="snssdk1128://search">打开抖音</a>
+          <button type="button" class="outline-btn" id="btn-refresh-city-board">
+            <svg class="line-icon sm" id="icon-refresh-board" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 11-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>刷新热榜</span>
+          </button>
         </div>
 
-        <div id="douyin-hot-list"></div>
-
-        <div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--hairline-strong);">
-          <div class="inline-row" style="margin-bottom:8px;">
-            <button type="button" class="outline-btn" id="btn-paste-clipboard-board" style="flex:1;">粘贴剪贴板换榜</button>
-            <button type="button" class="ghost-btn danger hidden" id="btn-clear-city-board">清空</button>
-          </div>
-          <div class="inline-row align-end">
-            <textarea id="custom-hotspot-input" rows="1" class="paper-textarea auto-grow" placeholder="粘贴抖音市榜截屏文字，或输入热词"></textarea>
-            <button type="button" class="outline-btn" id="btn-add-custom-hotspot">记入</button>
-          </div>
-        </div>
+        <div id="city-hot-list"></div>
       </div>
 
       <!-- 附近去处与私藏清单 -->
