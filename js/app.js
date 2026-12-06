@@ -17,6 +17,7 @@ import {
 import {
   CHINA_PRESET_CITIES,
   buildDouyinSearchUrl,
+  buildQuickSearchLinks,
   buildWeatherContrast,
   fetchLiveHotFeeds,
   fetchLocalWeatherDelta,
@@ -41,6 +42,8 @@ import {
 import {
   LLM_PROVIDERS,
   callLLM,
+  extractCompleteJsonObjects,
+  extractJsonStringField,
   getProviderConfig,
   resolveHotBoardStrategy,
   testConnection,
@@ -1087,12 +1090,13 @@ function renderLocalView() {
         <div class="hot-list-row">
           <span class="hot-rank-num ${idx < 3 ? 'top' : ''}">${rank}</span>
           <div class="hot-row-main">
-            <a class="hot-row-title" href="${esc(buildDouyinSearchUrl(item.title))}" target="_blank" rel="noopener noreferrer">
+            <button type="button" class="hot-row-title-btn" data-open-sources="${idx}">
               ${esc(item.title)}
-            </a>
+            </button>
             <div class="hot-row-meta">
               ${badgeText ? `<span class="hot-badge ${badgeClass}">${esc(badgeText)}</span>` : ''}
               ${item.angle ? `<span>${esc(item.angle)}</span>` : ''}
+              ${item.sources?.length ? `<span class="hot-source-count">${item.sources.length} 条来源</span>` : ''}
             </div>
           </div>
           <div class="hot-row-actions">
@@ -1102,6 +1106,14 @@ function renderLocalView() {
         </div>`;
       })
       .join('');
+
+    hotContainer.querySelectorAll('[data-open-sources]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-open-sources'));
+        const item = boardItems[idx];
+        if (item) openHotSourcesSheet(item, board, partnerCity);
+      });
+    });
 
     hotContainer.querySelectorAll('[data-pin-hotspot]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1554,6 +1566,198 @@ async function handleRefreshIntel(options = {}) {
   }
 }
 
+/* ------------------ 接话分支与信息来源辅助 ------------------ */
+const BRANCH_DEFAULTS = {
+  positive: { id: 'b_positive', label: '她积极接茬（回得较长或分享细节）' },
+  brief: { id: 'b_brief', label: '她回得简短（如“哈哈是呀”“还好吧”）' },
+  reverse: { id: 'b_reverse', label: '她反问“你呢？”' },
+};
+
+function normalizeTreeBranches(tree) {
+  if (!tree || typeof tree !== 'object') return tree;
+  const branches = Array.isArray(tree.branches) ? tree.branches : [];
+  return {
+    ...tree,
+    branches: branches.map((br, idx) => {
+      const def = BRANCH_DEFAULTS[br?.type] || {};
+      return {
+        ...br,
+        id: br?.id || def.id || `b_${idx}`,
+        type: br?.type || (idx === 0 ? 'positive' : idx === 1 ? 'brief' : 'reverse'),
+        label: br?.label || def.label || '对方回应分支',
+        replyOptions: Array.isArray(br?.replyOptions) ? br.replyOptions : [],
+      };
+    }),
+  };
+}
+
+function extractSiteLabel(url, rawSite = '') {
+  if (rawSite) return rawSite;
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    if (/mp\.weixin\.qq\.com/i.test(host)) return '微信公众号';
+    if (/baidu\.com|baijiahao/i.test(host)) return '百度/百家号';
+    if (/weibo\.com/i.test(host)) return '微博';
+    if (/douyin\.com/i.test(host)) return '抖音';
+    if (/thepaper\.cn/i.test(host)) return '澎湃新闻';
+    if (/people\.com\.cn/i.test(host)) return '人民网';
+    if (/news\.cn|xinhuanet\.com/i.test(host)) return '新华网';
+    if (/cctv\.com/i.test(host)) return '央视网';
+    if (/damai\.cn/i.test(host)) return '大麦演出';
+    if (/gov\.cn/i.test(host)) return '政务官网';
+    return host;
+  } catch {
+    return '网页来源';
+  }
+}
+
+function normalizeSearchSources(searchResults) {
+  const seen = new Set();
+  const list = [];
+  for (const r of searchResults || []) {
+    const url = String(r?.url || '').trim();
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    list.push({
+      title: String(r?.title || r?.site_name || url).trim(),
+      url,
+      site: extractSiteLabel(url, String(r?.site_name || r?.site || '').trim()),
+      snippet: String(r?.snippet || '').trim(),
+    });
+  }
+  return list;
+}
+
+function matchSourcesForHotItem(item, sourceMap = {}, normalizedSearchSources = []) {
+  const seen = new Set();
+  const sources = [];
+  const pushSource = (src) => {
+    if (!src?.url || !/^https?:\/\//i.test(src.url) || seen.has(src.url)) return;
+    seen.add(src.url);
+    sources.push({
+      title: String(src.title || src.url).trim(),
+      url: src.url,
+      site: extractSiteLabel(src.url, src.site || ''),
+    });
+  };
+
+  for (const sid of Array.isArray(item.sourceIds) ? item.sourceIds : []) {
+    const mapped = sourceMap[String(sid || '').trim()];
+    if (mapped) pushSource(mapped);
+  }
+
+  const queryText = `${item.title || ''}${item.angle || ''}`.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
+  const bigrams = [];
+  for (let i = 0; i < queryText.length - 1; i++) {
+    bigrams.push(queryText.slice(i, i + 2));
+  }
+
+  if (bigrams.length > 0 && normalizedSearchSources.length > 0) {
+    const scored = normalizedSearchSources
+      .map((sr) => {
+        const hay = `${sr.title}${sr.snippet}`;
+        let score = 0;
+        for (const bg of bigrams) {
+          if (hay.includes(bg)) score++;
+        }
+        return { sr, score };
+      })
+      .filter((x) => x.score >= 2)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+
+    for (const { sr } of scored) {
+      pushSource(sr);
+    }
+  }
+
+  return sources.slice(0, 6);
+}
+
+function openHotSourcesSheet(item, board, partnerCity) {
+  const isNational = item.scope === '国内' || item.scope === '全国';
+  const badgeClass = isNational ? 'accent' : 'city';
+  const scopePrefix = isNational ? '国内' : item.scope ? partnerCity : '';
+  const badgeText = scopePrefix && item.tag ? `${scopePrefix}·${item.tag}` : scopePrefix || item.tag || '';
+  const itemSources = Array.isArray(item.sources) ? item.sources : [];
+  const shownUrls = new Set(itemSources.map((s) => s.url));
+  const extraSearchSources = (board?.allSearchSources || []).filter((s) => s?.url && !shownUrls.has(s.url));
+  const quickLinks = buildQuickSearchLinks(item.title);
+
+  openSheet('信息来源与原文', (body) => {
+    body.innerHTML = `
+      <div class="source-sheet-head">
+        ${badgeText ? `<span class="hot-badge ${badgeClass}">${esc(badgeText)}</span>` : ''}
+        <h3 class="source-sheet-title">${esc(item.title)}</h3>
+        ${item.angle ? `<div class="source-sheet-angle">${esc(item.angle)}</div>` : ''}
+      </div>
+
+      <div>
+        <span class="field-label">本条对应信源链接</span>
+        ${
+          itemSources.length > 0
+            ? `<div class="source-link-list">
+                ${itemSources
+                  .map(
+                    (s) => `
+                  <a class="source-link-item" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
+                    <span class="source-site-tag">${esc(s.site || '来源')}</span>
+                    <span class="source-link-text">${esc(s.title)}</span>
+                  </a>`
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="empty-note" style="padding:10px 12px;font-size:13px;">
+                该条由时令天气与本地概况归纳生成，无单一原文链接，可用下方入口检索核对。
+              </div>`
+        }
+      </div>
+
+      ${
+        extraSearchSources.length > 0
+          ? `<details class="changelog-details" style="margin-top:4px;">
+              <summary>本次联网检索到的其他参考链接（${extraSearchSources.length}）</summary>
+              <div class="source-link-list" style="margin-top:8px;">
+                ${extraSearchSources
+                  .map(
+                    (s) => `
+                  <a class="source-link-item" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
+                    <span class="source-site-tag">${esc(s.site || '网页')}</span>
+                    <span class="source-link-text">${esc(s.title)}</span>
+                  </a>`
+                  )
+                  .join('')}
+              </div>
+            </details>`
+          : ''
+      }
+
+      <div>
+        <span class="field-label">在热榜平台继续查证</span>
+        <div class="source-quick-row">
+          ${quickLinks
+            .map(
+              (q) => `<a class="outline-btn" style="text-decoration:none;" href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.site)}</a>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <button type="button" class="primary-btn" id="btn-source-sheet-chat">围绕这条推演接话 →</button>
+    `;
+
+    document.getElementById('btn-source-sheet-chat').addEventListener('click', () => {
+      closeSheet();
+      const inp = document.getElementById('tree-topic-input');
+      inp.value = item.title;
+      autoResizeTextarea(inp);
+      switchTab('view-tree');
+      const scopeLabel = isNational ? '国内热榜' : `${partnerCity}热榜`;
+      handleGenerateTree(`${scopeLabel}：${item.title}`, item.angle || `围绕「${item.title}」自然展开微信聊天`);
+    });
+  });
+}
+
 async function handleRewriteDailyOpener(idx, btn) {
   const item = state.dailyTopics.items?.[idx];
   if (!item || !item.opener) return;
@@ -1625,7 +1829,28 @@ async function handleGenerateDaily() {
         customContext,
         excludeTitles,
       });
-      const res = await callLLM({ messages, settings: state.settings, temperature: 0.8, maxTokens: 1200 });
+      let streamedCount = 0;
+      const res = await callLLM({
+        messages,
+        settings: state.settings,
+        temperature: 0.8,
+        maxTokens: 1200,
+        stream: true,
+        onPartialText: (partial) => {
+          const ready = extractCompleteJsonObjects(partial, 'topics');
+          if (ready.length > streamedCount) {
+            streamedCount = ready.length;
+            state.dailyTopics = {
+              updatedAt: new Date().toISOString(),
+              generatedAtProfileVersion: Number(state.profileVersion) || 1,
+              scope,
+              tone,
+              items: ready,
+            };
+            renderDailyTopics();
+          }
+        },
+      });
       topics = Array.isArray(res.topics) ? res.topics : [];
       if (topics.length === 0) throw new Error('模型返回空列表，请重试');
     } else {
@@ -1670,6 +1895,9 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
     const partner = getActiveProfile(state);
     const tone = state.dailyTopics.tone || state.myProfile.defaultTone || 'warm';
     let tree;
+    const sessionId = generateId('tree');
+    let tentativeInserted = false;
+
     if (hasApiKey()) {
       const messages = buildTopicTreePrompt({
         myProfile: state.myProfile,
@@ -1679,20 +1907,65 @@ async function handleGenerateTree(explicitTitle, explicitContext) {
         extraContext: explicitContext || '',
         tone,
       });
-      tree = await callLLM({ messages, settings: state.settings, temperature: 0.75, maxTokens: 1500 });
+      let lastSignature = '';
+      tree = await callLLM({
+        messages,
+        settings: state.settings,
+        temperature: 0.75,
+        maxTokens: 1300,
+        stream: true,
+        onPartialText: (partial) => {
+          const openers = extractCompleteJsonObjects(partial, 'openers');
+          const branches = extractCompleteJsonObjects(partial, 'branches');
+          if (openers.length === 0 && branches.length === 0) return;
+          const sig = `${openers.length}_${branches.length}`;
+          if (sig === lastSignature) return;
+          lastSignature = sig;
+          const partialTree = normalizeTreeBranches({
+            title: extractJsonStringField(partial, 'title') || topicTitle,
+            summary: extractJsonStringField(partial, 'summary') || '推演中...',
+            openers,
+            branches,
+            closingTip: extractJsonStringField(partial, 'closingTip') || '生成收尾建议中...',
+            inviteHook: extractJsonStringField(partial, 'inviteHook') || '',
+          });
+          const liveSession = {
+            id: sessionId,
+            partnerId: partner.id,
+            partnerName: partner.name,
+            createdAt: new Date().toISOString(),
+            tree: partialTree,
+          };
+          if (!tentativeInserted) {
+            tentativeInserted = true;
+            state.topicTrees.unshift(liveSession);
+            state.activeTreeId = sessionId;
+          } else {
+            const idx = state.topicTrees.findIndex((t) => t.id === sessionId);
+            if (idx !== -1) state.topicTrees[idx] = liveSession;
+          }
+          renderTreeStage();
+        },
+      });
+      tree = normalizeTreeBranches(tree);
     } else {
       tree = buildDemoTopicTree({ topicTitle, myProfile: state.myProfile, partner });
       showToast('未填 Key，当前为示例推演');
     }
 
     const session = {
-      id: generateId('tree'),
+      id: sessionId,
       partnerId: partner.id,
       partnerName: partner.name,
       createdAt: new Date().toISOString(),
       tree,
     };
-    state.topicTrees.unshift(session);
+    const existingIdx = state.topicTrees.findIndex((t) => t.id === sessionId);
+    if (existingIdx !== -1) {
+      state.topicTrees[existingIdx] = session;
+    } else {
+      state.topicTrees.unshift(session);
+    }
     if (state.topicTrees.length > 20) state.topicTrees = state.topicTrees.slice(0, 20);
     state.activeTreeId = session.id;
     saveState(state);
@@ -1926,15 +2199,58 @@ async function handleRefreshCityBoard() {
 
   try {
     let items;
+    let allSearchSources = [];
     const strategy = resolveHotBoardStrategy(state.settings);
     let usedMode = strategy.mode;
     let usedLabel = strategy.label;
 
+    const sanitizeBoardItems = (rawList, sourceMap = {}, searchResults = []) => {
+      const seen = new Set();
+      return (Array.isArray(rawList) ? rawList : [])
+        .map((it) => ({
+          scope: String(it?.scope || '').trim(),
+          title: String(it?.title || '').trim(),
+          tag: String(it?.tag || '').trim(),
+          angle: String(it?.angle || '').trim(),
+          sourceIds: Array.isArray(it?.sourceIds) ? it.sourceIds : [],
+        }))
+        .filter((it) => {
+          if (!it.title || seen.has(it.title)) return false;
+          seen.add(it.title);
+          return true;
+        })
+        .slice(0, 10)
+        .map((it) => ({
+          ...it,
+          sources: matchSourcesForHotItem(it, sourceMap, searchResults),
+        }));
+    };
+
     if (hasApiKey()) {
-      let res;
+      let metaRes;
+      let activeSourceMap = {};
+
+      const streamToView = (modeTag, sourceMap) => {
+        let lastStreamCount = 0;
+        return (partial) => {
+          const ready = extractCompleteJsonObjects(partial, 'items');
+          if (ready.length > lastStreamCount) {
+            lastStreamCount = ready.length;
+            state.localIntelCache.cityBoards = state.localIntelCache.cityBoards || {};
+            state.localIntelCache.cityBoards[partnerCity] = {
+              updatedAt: new Date().toISOString(),
+              mode: modeTag,
+              items: sanitizeBoardItems(ready, sourceMap, []),
+            };
+            renderLocalView();
+          }
+        };
+      };
+
       if (strategy.mode === 'native_search') {
         if (label) label.textContent = '抓取热榜...';
         const nationalFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: false });
+        activeSourceMap = nationalFeeds.sourceMap || {};
         if (label) label.textContent = '联网整理中...';
         const messages = buildCityHotBoardPrompt({
           myProfile: state.myProfile,
@@ -1945,12 +2261,15 @@ async function handleRefreshCityBoard() {
           excludeTitles,
         });
         try {
-          res = await callLLM({
+          metaRes = await callLLM({
             messages,
             settings: strategy.effectiveSettings,
             searchType: strategy.searchType,
             temperature: 0.7,
             maxTokens: 1600,
+            stream: true,
+            onPartialText: streamToView('native_search', activeSourceMap),
+            returnMeta: true,
           });
         } catch (searchErr) {
           if (/(401|402|429|API Key|余额|密钥|权限)/i.test(searchErr?.message || '')) {
@@ -1960,6 +2279,7 @@ async function handleRefreshCityBoard() {
           usedLabel = state.settings.model || 'DeepSeek';
           if (label) label.textContent = '降级整理中...';
           const fallbackFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
+          activeSourceMap = fallbackFeeds.sourceMap || {};
           const fallbackMessages = buildCityHotBoardPrompt({
             myProfile: state.myProfile,
             partner,
@@ -1968,17 +2288,21 @@ async function handleRefreshCityBoard() {
             searchMode: 'external_feeds',
             excludeTitles,
           });
-          res = await callLLM({
+          metaRes = await callLLM({
             messages: fallbackMessages,
             settings: state.settings,
             searchType: 'none',
             temperature: 0.7,
             maxTokens: 1600,
+            stream: true,
+            onPartialText: streamToView('external_feeds', activeSourceMap),
+            returnMeta: true,
           });
         }
       } else {
         if (label) label.textContent = '抓取热榜...';
         const liveFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
+        activeSourceMap = liveFeeds.sourceMap || {};
         if (label) label.textContent = '整理中...';
         const messages = buildCityHotBoardPrompt({
           myProfile: state.myProfile,
@@ -1988,30 +2312,22 @@ async function handleRefreshCityBoard() {
           searchMode: 'external_feeds',
           excludeTitles,
         });
-        res = await callLLM({
+        metaRes = await callLLM({
           messages,
           settings: state.settings,
           searchType: 'none',
           temperature: 0.7,
           maxTokens: 1600,
+          stream: true,
+          onPartialText: streamToView('external_feeds', activeSourceMap),
+          returnMeta: true,
         });
       }
 
-      const rawItems = Array.isArray(res?.items) ? res.items : [];
-      const seen = new Set();
-      items = rawItems
-        .map((it) => ({
-          scope: String(it?.scope || '').trim(),
-          title: String(it?.title || '').trim(),
-          tag: String(it?.tag || '').trim(),
-          angle: String(it?.angle || '').trim(),
-        }))
-        .filter((it) => {
-          if (!it.title || seen.has(it.title)) return false;
-          seen.add(it.title);
-          return true;
-        })
-        .slice(0, 10);
+      const rawItems = Array.isArray(metaRes?.data?.items) ? metaRes.data.items : [];
+      const normalizedSearchSources = normalizeSearchSources(metaRes?.searchResults || []);
+      allSearchSources = normalizedSearchSources.map(({ title, url, site }) => ({ title, url, site })).slice(0, 15);
+      items = sanitizeBoardItems(rawItems, activeSourceMap, normalizedSearchSources);
       if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
       showToast(
         usedMode === 'native_search'
@@ -2030,6 +2346,7 @@ async function handleRefreshCityBoard() {
       updatedAt: new Date().toISOString(),
       mode: hasApiKey() ? usedMode : 'demo',
       items,
+      allSearchSources,
     };
     markProfileMutated();
     saveState(state);

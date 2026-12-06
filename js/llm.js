@@ -16,7 +16,7 @@ export const LLM_PROVIDERS = [
     protocol: 'openai',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
     defaultModel: 'deepseek-v3',
-    models: ['deepseek-v3', 'qwen-plus', 'qwen-max'],
+    models: ['deepseek-v3', 'qwen-plus', 'qwen-turbo', 'qwen-max'],
     note: '阿里云百炼 OpenAI 兼容模式，主聊天可用 DeepSeek，刷热榜自动切千问联网。',
   },
   {
@@ -237,10 +237,133 @@ async function callGeminiDirect({ messages, settings, temperature, maxTokens, en
   const parts = data?.candidates?.[0]?.content?.parts || [];
   const text = parts.map((p) => p.text || '').join('').trim();
   if (!text) throw new Error('模型未返回有效文本');
-  return text;
+  const groundingChunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const searchResults = groundingChunks
+    .map((c) => c?.web)
+    .filter((w) => w && /^https?:\/\//i.test(w.uri || ''))
+    .map((w) => ({ title: String(w.title || '').trim(), url: String(w.uri || '').trim(), site: '' }));
+  return { content: text, searchResults };
 }
 
-async function callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType = 'none', expectJson = true }) {
+export function extractCompleteJsonObjects(rawText, arrayKey) {
+  const s = String(rawText || '');
+  const keyMatch = new RegExp(`"${arrayKey}"\\s*:\\s*\\[`).exec(s);
+  if (!keyMatch) return [];
+  let i = keyMatch.index + keyMatch[0].length;
+  const out = [];
+  let inString = false;
+  let escape = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (; i < s.length; i++) {
+    const ch = s[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (inString) {
+      if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && objStart !== -1) {
+          try {
+            out.push(JSON.parse(s.slice(objStart, i + 1)));
+          } catch {
+            // Skip malformed partial chunk
+          }
+          objStart = -1;
+        }
+      }
+    } else if (ch === ']' && depth === 0) {
+      break;
+    }
+  }
+  return out;
+}
+
+export function extractJsonStringField(rawText, fieldName) {
+  const s = String(rawText || '');
+  const re = new RegExp(`"${fieldName}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`);
+  const m = re.exec(s);
+  if (!m) return '';
+  try {
+    return JSON.parse(`"${m[1]}"`);
+  } catch {
+    return m[1];
+  }
+}
+
+async function readOpenAISSEStream(res, onPartialText) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let fullContent = '';
+  let searchResults = [];
+  let lastEmit = 0;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(dataStr);
+        const sr =
+          chunk?.search_info?.search_results ||
+          chunk?.choices?.[0]?.delta?.search_info?.search_results ||
+          chunk?.choices?.[0]?.message?.search_info?.search_results;
+        if (Array.isArray(sr) && sr.length > 0) {
+          searchResults = sr;
+        }
+        const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.message?.content;
+        if (typeof delta === 'string' && delta) {
+          fullContent += delta;
+          const now = Date.now();
+          if (typeof onPartialText === 'function' && now - lastEmit >= 80) {
+            lastEmit = now;
+            onPartialText(fullContent);
+          }
+        }
+      } catch {
+        // Ignore keepalive or partial SSE lines
+      }
+    }
+  }
+  if (typeof onPartialText === 'function' && fullContent) {
+    onPartialText(fullContent);
+  }
+  return { content: fullContent, searchResults };
+}
+
+async function callOpenAIDirect({
+  messages,
+  settings,
+  temperature,
+  maxTokens,
+  searchType = 'none',
+  expectJson = true,
+  stream = false,
+  onPartialText = null,
+}) {
   const apiKey = (settings.apiKey || '').trim();
   const endpoint = normalizeChatEndpoint(settings.apiBaseUrl);
   const model = (settings.model || 'deepseek-chat').trim();
@@ -257,9 +380,16 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
   if (expectJson && searchType === 'none' && !/reasoner/i.test(model)) {
     payload.response_format = { type: 'json_object' };
   }
+  if (stream && typeof onPartialText === 'function') {
+    payload.stream = true;
+  }
   if (searchType === 'dashscope') {
     payload.enable_search = true;
-    payload.search_options = { forced_search: true, search_strategy: 'max' };
+    payload.search_options = {
+      forced_search: true,
+      search_strategy: 'turbo',
+      enable_source: true,
+    };
   } else if (searchType === 'zhipu') {
     payload.tools = [{ type: 'web_search', web_search: { enable: true, search_result: false } }];
   }
@@ -284,6 +414,15 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
         '浏览器直连被当前接口的跨域策略（CORS）或网络拦截。国内网络推荐在设置里使用 DeepSeek 官方或阿里云百炼，如用中转站请确认支持 CORS。'
       );
     }
+
+    if (res.ok && bodyObj.stream && res.body && typeof res.body.getReader === 'function') {
+      const contentType = String(res.headers.get('content-type') || '');
+      if (contentType.includes('text/event-stream') || !contentType.includes('application/json')) {
+        const streamed = await readOpenAISSEStream(res, onPartialText);
+        return { res, isStreamed: true, streamed, data: {} };
+      }
+    }
+
     const rawText = await res.text();
     let data = {};
     try {
@@ -291,19 +430,20 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
     } catch {
       // keep empty
     }
-    return { res, data };
+    return { res, isStreamed: false, data };
   };
 
-  let { res, data } = await sendRequest(payload);
-  if (!res.ok && res.status === 400 && payload.response_format) {
-    const errMsg = String(data.error?.message || data.message || '');
+  let result = await sendRequest(payload);
+  if (!result.res.ok && result.res.status === 400 && payload.response_format) {
+    const errMsg = String(result.data.error?.message || result.data.message || '');
     if (/response_format|json_object/i.test(errMsg)) {
       const retryPayload = { ...payload };
       delete retryPayload.response_format;
-      ({ res, data } = await sendRequest(retryPayload));
+      result = await sendRequest(retryPayload);
     }
   }
 
+  const { res, data, isStreamed, streamed } = result;
   if (!res.ok) {
     if (res.status === 401) {
       throw new Error('API Key 无效或已过期（401），请核对后重试');
@@ -317,14 +457,31 @@ async function callOpenAIDirect({ messages, settings, temperature, maxTokens, se
     throw new Error(data.error?.message || data.message || `请求失败（HTTP ${res.status}）`);
   }
 
+  if (isStreamed) {
+    if (!streamed?.content) throw new Error('模型未返回有效文本');
+    return streamed;
+  }
+
   const content = data?.choices?.[0]?.message?.content;
   if (!content) {
     throw new Error('模型未返回有效文本');
   }
-  return content;
+  const searchResults =
+    data?.search_info?.search_results || data?.choices?.[0]?.message?.search_info?.search_results || [];
+  return { content, searchResults: Array.isArray(searchResults) ? searchResults : [] };
 }
 
-export async function callLLM({ messages, settings, temperature = 0.8, maxTokens = 1800, expectJson = true, searchType = 'none' }) {
+export async function callLLM({
+  messages,
+  settings,
+  temperature = 0.8,
+  maxTokens = 1800,
+  expectJson = true,
+  searchType = 'none',
+  stream = false,
+  onPartialText = null,
+  returnMeta = false,
+}) {
   const apiKey = (settings.apiKey || '').trim();
   if (!apiKey) {
     throw new Error('请先在右上角设置中输入你的 API Key');
@@ -332,11 +489,15 @@ export async function callLLM({ messages, settings, temperature = 0.8, maxTokens
   const provider = getProviderConfig(settings.provider);
   const isGemini = provider.protocol === 'gemini' || /generativelanguage\.googleapis\.com/i.test(settings.apiBaseUrl || '');
 
-  const rawContent = isGemini
+  const result = isGemini
     ? await callGeminiDirect({ messages, settings, temperature, maxTokens, enableWebSearch: searchType === 'gemini' })
-    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson });
+    : await callOpenAIDirect({ messages, settings, temperature, maxTokens, searchType, expectJson, stream, onPartialText });
 
-  return expectJson ? parseStrictJSON(rawContent) : rawContent;
+  const parsed = expectJson ? parseStrictJSON(result.content) : result.content;
+  if (returnMeta) {
+    return { data: parsed, searchResults: result.searchResults || [] };
+  }
+  return parsed;
 }
 
 export async function testConnection(settings) {

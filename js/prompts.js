@@ -211,27 +211,21 @@ export function buildTopicTreePrompt({ myProfile, partner, localIntel, topicTitl
   ],
   "branches": [
     {
-      "id": "b_positive",
       "type": "positive",
-      "label": "她积极接茬（回得较长或分享细节）",
       "partnerExample": "她可能会回：……",
       "strategy": "18字以内应对思路",
       "replyOptions": ["接话1", "接话2"],
       "riskTip": "15字以内分寸提醒"
     },
     {
-      "id": "b_brief",
       "type": "brief",
-      "label": "她回得简短（如“哈哈是呀”“还好”）",
       "partnerExample": "她可能会回：哈哈是呀 / 刚忙完",
       "strategy": "18字以内应对思路",
       "replyOptions": ["短回复1", "短回复2"],
       "riskTip": "15字以内分寸提醒"
     },
     {
-      "id": "b_reverse",
       "type": "reverse",
-      "label": "她反问“你呢？”",
       "partnerExample": "她可能会回：我还行，你平时呢？",
       "strategy": "18字以内应对思路",
       "replyOptions": ["接话1", "接话2"],
@@ -575,14 +569,15 @@ ${localRetrievalSection}
 
 ${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不要重复以下标题：\n- ${excludeTitles.join('\n- ')}` : ''}
 
-严格输出 JSON：
+严格输出 JSON（若参考了下方带 [S编号] 的热榜或本地资讯，请把对应编号填入 sourceIds，没有则填 []）：
 {
   "items": [
     {
       "scope": "国内 | 当地",
       "title": "10到20字热榜标题",
       "tag": "应季 | 寻味 | 街区 | 共鸣 | 文娱",
-      "angle": "18字以内的客观亮点或看点说明"
+      "angle": "14字以内的客观亮点说明",
+      "sourceIds": ["S1"]
     }
   ]
 }`;
