@@ -505,8 +505,13 @@ export function fetchLocalPOIs(lat, lon, cityName = '') {
   };
 }
 
-export function buildDouyinSearchUrl(query) {
-  return `https://www.douyin.com/search/${encodeURIComponent(String(query || '').trim())}`;
+export function isWechatArticleUrl(rawUrl) {
+  return /^https?:\/\/mp\.weixin\.qq\.com\//i.test(String(rawUrl || '').trim());
+}
+
+export function buildWechatArticleSearchUrl(query) {
+  const q = String(query || '').trim();
+  return `https://weixin.sogou.com/weixin?type=2&query=${encodeURIComponent(q)}`;
 }
 
 export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
@@ -538,103 +543,6 @@ export async function refreshFullLocalIntel({ myLoc, partnerLoc }) {
     partnerPlaces: poiRes.places || [],
     partnerPlacesSource: poiRes.source || '',
   };
-}
-
-async function fetchJsonSoft(url, timeoutMs = 3500) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-const NATIONAL_FEED_TTL_MS = 15 * 60 * 1000;
-let nationalFeedCache = { ts: 0, baidu: [], weibo: [], douyin: [] };
-
-function sanitizeHttpUrl(rawUrl, fallbackUrl = '') {
-  const s = String(rawUrl || '').trim();
-  if (/^https?:\/\//i.test(s)) return s;
-  return fallbackUrl;
-}
-
-function extractItemsFromFeed(json, sourceName, fallbackUrlFn, limit = 12) {
-  const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.list) ? json.list : [];
-  const seen = new Set();
-  const out = [];
-  for (const it of list) {
-    const title = String(it?.title || it?.word || '').trim().replace(/\s+/g, ' ');
-    if (!title || seen.has(title)) continue;
-    seen.add(title);
-    const desc = String(it?.desc || '').trim().replace(/\s+/g, ' ');
-    const url = sanitizeHttpUrl(it?.url || it?.link, fallbackUrlFn(title));
-    out.push({ title, desc, url, sourceName });
-    if (out.length >= limit) break;
-  }
-  return out;
-}
-
-async function fetchPlatformHot(primaryUrl, fallbackUrl, sourceName, fallbackUrlFn, limit = 12) {
-  const attempt = async (u) => {
-    const json = await fetchJsonSoft(u, 3200);
-    const items = extractItemsFromFeed(json, sourceName, fallbackUrlFn, limit);
-    if (items.length === 0) throw new Error('empty');
-    return items;
-  };
-  const tasks = [attempt(primaryUrl)];
-  if (fallbackUrl) tasks.push(attempt(fallbackUrl));
-  try {
-    return await Promise.any(tasks);
-  } catch {
-    return [];
-  }
-}
-
-async function fetchRecentCityNews(query, maxAgeDays = 60, limit = 8) {
-  const rssUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
-  const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
-  const json = await fetchJsonSoft(apiUrl, 3500);
-  const raw = Array.isArray(json?.items) ? json.items : [];
-  const now = Date.now();
-  const maxAgeMs = maxAgeDays * 86400000;
-  const maxFutureMs = 7 * 86400000;
-
-  const parsed = [];
-  for (const it of raw) {
-    const rawDate = String(it?.pubDate || '').trim();
-    const ts = Date.parse(rawDate.includes('T') ? rawDate : rawDate.replace(' ', 'T'));
-    if (!Number.isFinite(ts)) continue;
-    if (now - ts > maxAgeMs || ts - now > maxFutureMs) continue;
-    const title = String(it?.title || '').trim().replace(/\s+/g, ' ');
-    if (!title) continue;
-    const d = new Date(ts);
-    const dateTag = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const url = sanitizeHttpUrl(it?.link || it?.url, `https://www.baidu.com/s?wd=${encodeURIComponent(title)}`);
-    parsed.push({ ts, dateTag, title, url, sourceName: '本地资讯' });
-  }
-
-  parsed.sort((a, b) => b.ts - a.ts);
-  const seen = new Set();
-  const out = [];
-  for (const item of parsed) {
-    if (seen.has(item.title)) continue;
-    seen.add(item.title);
-    out.push(item);
-    if (out.length >= limit) break;
-  }
-  return out;
-}
-
-export function buildQuickSearchLinks(query) {
-  const q = String(query || '').trim();
-  if (!q) return [];
-  const enc = encodeURIComponent(q);
-  return [
-    { site: '百度搜索', title: `在百度查看「${q}」`, url: `https://www.baidu.com/s?wd=${enc}` },
-    { site: '微博热搜', title: `在微博查看「${q}」`, url: `https://s.weibo.com/weibo?q=${enc}` },
-    { site: '抖音搜索', title: `在抖音查看「${q}」`, url: buildDouyinSearchUrl(q) },
-  ];
 }
 
 const LOCAL_OFFICIAL_ACCOUNTS = {
@@ -669,101 +577,7 @@ export function getTargetOfficialSources(cityName) {
   const city = normalizeCityName(cityName || '赣州');
   const local = LOCAL_OFFICIAL_ACCOUNTS[city] || [`${city}发布`, `${city}文旅`, `${city}广播电视台`];
   return {
-    national: ['人民日报', '新华社', '央视新闻', '澎湃新闻', '三联生活周刊'],
+    national: ['人民日报', '新华社', '央视新闻', '澎湃新闻', '三联生活周刊', '南方周末', '第一财经'],
     local,
-  };
-}
-
-export async function fetchLiveHotFeeds(cityName, { includeCityNews = true } = {}) {
-  const city = normalizeCityName(cityName || '赣州');
-  const hasFreshNational =
-    Date.now() - nationalFeedCache.ts < NATIONAL_FEED_TTL_MS &&
-    nationalFeedCache.baidu.length + nationalFeedCache.weibo.length + nationalFeedCache.douyin.length > 0;
-
-  const nationalPromise = hasFreshNational
-    ? Promise.resolve([nationalFeedCache.baidu, nationalFeedCache.weibo, nationalFeedCache.douyin])
-    : Promise.all([
-        fetchPlatformHot(
-          'https://v2.xxapi.cn/api/baiduhot',
-          'https://60s.viki.moe/v2/baidu/hot',
-          '百度热搜',
-          (t) => `https://www.baidu.com/s?wd=${encodeURIComponent(t)}`,
-          10
-        ),
-        fetchPlatformHot(
-          'https://v2.xxapi.cn/api/weibohot',
-          'https://60s.viki.moe/v2/weibo',
-          '微博热搜',
-          (t) => `https://s.weibo.com/weibo?q=${encodeURIComponent(t)}`,
-          10
-        ),
-        fetchPlatformHot(
-          'https://v2.xxapi.cn/api/douyinhot',
-          'https://60s.viki.moe/v2/douyin',
-          '抖音热榜',
-          (t) => buildDouyinSearchUrl(t),
-          10
-        ),
-      ]);
-
-  const [[baiduRaw, weiboRaw, douyinRaw], cityNewsMain, cityNewsOfficial, cityShowsA, cityShowsB] = await Promise.all([
-    nationalPromise,
-    includeCityNews ? fetchRecentCityNews(city, 60, 6) : Promise.resolve([]),
-    includeCityNews ? fetchRecentCityNews(`${city}发布 ${city}文旅`, 45, 6) : Promise.resolve([]),
-    includeCityNews ? fetchRecentCityNews(`${city} 演唱会 音乐节`, 75, 6) : Promise.resolve([]),
-    includeCityNews ? fetchRecentCityNews(`${city} 文旅 演出`, 60, 6) : Promise.resolve([]),
-  ]);
-
-  if (!hasFreshNational && baiduRaw.length + weiboRaw.length + douyinRaw.length > 0) {
-    nationalFeedCache = { ts: Date.now(), baidu: baiduRaw, weibo: weiboRaw, douyin: douyinRaw };
-  }
-
-  const mergeDatedItems = (lists, maxCount) => {
-    const seen = new Set();
-    const merged = [];
-    for (const item of lists.flat()) {
-      if (!item?.title || seen.has(item.title)) continue;
-      seen.add(item.title);
-      merged.push(item);
-    }
-    merged.sort((a, b) => b.ts - a.ts);
-    return merged.slice(0, maxCount);
-  };
-
-  const cityNewsRaw = mergeDatedItems([cityNewsOfficial, cityNewsMain], 8);
-  const cityShowsRaw = mergeDatedItems([cityShowsA, cityShowsB], 8);
-
-  const sourceMap = {};
-  let seq = 1;
-  const register = (item, text) => {
-    const id = `S${seq++}`;
-    sourceMap[id] = {
-      id,
-      title: item.title,
-      url: item.url,
-      site: item.sourceName,
-      dateTag: item.dateTag || '',
-    };
-    return `[${id}] ${text}`;
-  };
-
-  const baidu = baiduRaw.map((it) =>
-    register(it, it.desc && it.desc !== it.title ? `${it.title}（${it.desc.slice(0, 26)}）` : it.title)
-  );
-  const weibo = weiboRaw.map((it) => register(it, it.title));
-  const douyin = douyinRaw.map((it) => register(it, it.title));
-  const cityNews = cityNewsRaw.map((it) => register(it, `[${it.dateTag}] ${it.title}`));
-  const cityShows = cityShowsRaw.map((it) => register(it, `[${it.dateTag}] ${it.title}`));
-
-  const totalCount = baidu.length + weibo.length + douyin.length + cityNews.length + cityShows.length;
-  return {
-    baidu,
-    weibo,
-    douyin,
-    cityNews,
-    cityShows,
-    sourceMap,
-    totalCount,
-    fetchedAt: new Date().toISOString(),
   };
 }

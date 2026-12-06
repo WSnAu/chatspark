@@ -16,12 +16,11 @@ import {
 } from './storage.js';
 import {
   CHINA_PRESET_CITIES,
-  buildDouyinSearchUrl,
-  buildQuickSearchLinks,
   buildWeatherContrast,
-  fetchLiveHotFeeds,
+  buildWechatArticleSearchUrl,
   fetchLocalWeatherDelta,
   geocodeCity,
+  isWechatArticleUrl,
   locateCurrentDevice,
   normalizeCityName,
   refreshFullLocalIntel,
@@ -1601,37 +1600,17 @@ function normalizeTreeBranches(tree) {
   };
 }
 
-function extractSiteLabel(url, rawSite = '') {
-  if (rawSite) return rawSite;
-  try {
-    const host = new URL(url).hostname.replace(/^www\./, '');
-    if (/mp\.weixin\.qq\.com/i.test(host)) return '微信公众号';
-    if (/baidu\.com|baijiahao/i.test(host)) return '百度/百家号';
-    if (/weibo\.com/i.test(host)) return '微博';
-    if (/douyin\.com/i.test(host)) return '抖音';
-    if (/thepaper\.cn/i.test(host)) return '澎湃新闻';
-    if (/people\.com\.cn/i.test(host)) return '人民网';
-    if (/news\.cn|xinhuanet\.com/i.test(host)) return '新华网';
-    if (/cctv\.com/i.test(host)) return '央视网';
-    if (/damai\.cn/i.test(host)) return '大麦演出';
-    if (/gov\.cn/i.test(host)) return '政务官网';
-    return host;
-  } catch {
-    return '网页来源';
-  }
-}
-
 function normalizeSearchSources(searchResults) {
   const seen = new Set();
   const list = [];
   for (const r of searchResults || []) {
     const url = String(r?.url || '').trim();
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    if (!isWechatArticleUrl(url) || seen.has(url)) continue;
     seen.add(url);
     list.push({
-      title: String(r?.title || r?.site_name || url).trim(),
+      title: String(r?.title || r?.site_name || '微信公众号文章').trim(),
       url,
-      site: extractSiteLabel(url, String(r?.site_name || r?.site || '').trim()),
+      site: String(r?.site_name || r?.site || '微信公众号').trim() || '微信公众号',
       snippet: String(r?.snippet || '').trim(),
     });
   }
@@ -1680,61 +1659,34 @@ function computeSourceRelevance(itemText, sourceTitle, sourceSnippet = '', cityN
   return score;
 }
 
-function matchSourcesForHotItem(item, sourceMap = {}, normalizedSearchSources = [], partnerCity = '') {
-  const seen = new Set();
-  const sources = [];
+function matchSourcesForHotItem(item, wechatSources = [], partnerCity = '') {
+  if (!Array.isArray(wechatSources) || wechatSources.length === 0) return [];
   const itemText = `${item.title || ''} ${item.angle || ''}`;
+  const account = String(item.account || '').trim();
+  const seen = new Set();
+  const scored = wechatSources
+    .map((sr) => {
+      let score = computeSourceRelevance(itemText, sr.title, sr.snippet, partnerCity);
+      if (account && (`${sr.title} ${sr.site} ${sr.snippet}`.includes(account))) {
+        score += 2;
+      }
+      return { sr, score };
+    })
+    .filter((x) => x.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
 
-  const pushSource = (src) => {
-    if (!src?.url || !/^https?:\/\//i.test(src.url) || seen.has(src.url)) return;
-    seen.add(src.url);
+  const sources = [];
+  for (const { sr } of scored) {
+    if (!isWechatArticleUrl(sr.url) || seen.has(sr.url)) continue;
+    seen.add(sr.url);
     sources.push({
-      title: String(src.title || src.url).trim(),
-      url: src.url,
-      site: extractSiteLabel(src.url, src.site || ''),
+      title: String(sr.title || '微信公众号文章').trim(),
+      url: sr.url,
+      site: sr.site || '微信公众号',
     });
-  };
-
-  for (const sid of Array.isArray(item.sourceIds) ? item.sourceIds : []) {
-    const mapped = sourceMap[String(sid || '').trim()];
-    if (!mapped) continue;
-    if (computeSourceRelevance(itemText, mapped.title, '', partnerCity) >= 2) {
-      pushSource(mapped);
-    }
   }
-
-  if (normalizedSearchSources.length > 0) {
-    const scored = normalizedSearchSources
-      .map((sr) => ({
-        sr,
-        score: computeSourceRelevance(itemText, sr.title, sr.snippet, partnerCity),
-      }))
-      .filter((x) => x.score >= 2)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
-
-    for (const { sr } of scored) {
-      pushSource(sr);
-    }
-  }
-
-  const feedValues = Object.values(sourceMap);
-  if (feedValues.length > 0 && sources.length < 3) {
-    const extraFeed = feedValues
-      .map((src) => ({
-        src,
-        score: computeSourceRelevance(itemText, src.title, '', partnerCity),
-      }))
-      .filter((x) => x.score >= 4)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 2);
-
-    for (const { src } of extraFeed) {
-      pushSource(src);
-    }
-  }
-
-  return sources.slice(0, 6);
+  return sources;
 }
 
 function openHotSourcesSheet(item, board, partnerCity) {
@@ -1742,21 +1694,30 @@ function openHotSourcesSheet(item, board, partnerCity) {
   const badgeClass = isNational ? 'accent' : 'city';
   const scopePrefix = isNational ? '国内' : item.scope ? partnerCity : '';
   const badgeText = scopePrefix && item.tag ? `${scopePrefix}·${item.tag}` : scopePrefix || item.tag || '';
-  const itemSources = Array.isArray(item.sources) ? item.sources : [];
+  const itemSources = (Array.isArray(item.sources) ? item.sources : []).filter((s) => isWechatArticleUrl(s?.url));
   const shownUrls = new Set(itemSources.map((s) => s.url));
-  const extraSearchSources = (board?.allSearchSources || []).filter((s) => s?.url && !shownUrls.has(s.url));
-  const quickLinks = buildQuickSearchLinks(item.title);
+  const extraSearchSources = (board?.allSearchSources || []).filter(
+    (s) => isWechatArticleUrl(s?.url) && !shownUrls.has(s.url)
+  );
+  const wechatSearchUrl = buildWechatArticleSearchUrl(item.title);
+  const emptyTip =
+    board?.mode !== 'native_search'
+      ? '当前模型未开启联网检索，无法获取公众号原文链接。可在设置中切至「阿里云百炼」联网检索公众号文章。'
+      : '本次联网未返回该条对应的公众号原文直链（mp.weixin.qq.com），可点下方在微信文章中查找。';
 
-  openSheet('信息来源与原文', (body) => {
+  openSheet('公众号文章来源', (body) => {
     body.innerHTML = `
       <div class="source-sheet-head">
-        ${badgeText ? `<span class="hot-badge ${badgeClass}">${esc(badgeText)}</span>` : ''}
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          ${badgeText ? `<span class="hot-badge ${badgeClass}">${esc(badgeText)}</span>` : ''}
+          ${item.account ? `<span class="hot-badge">${esc(item.account)}</span>` : ''}
+        </div>
         <h3 class="source-sheet-title">${esc(item.title)}</h3>
         ${item.angle ? `<div class="source-sheet-angle">${esc(item.angle)}</div>` : ''}
       </div>
 
       <div>
-        <span class="field-label">本条对应信源链接</span>
+        <span class="field-label">本条对应公众号文章</span>
         ${
           itemSources.length > 0
             ? `<div class="source-link-list">
@@ -1764,28 +1725,26 @@ function openHotSourcesSheet(item, board, partnerCity) {
                   .map(
                     (s) => `
                   <a class="source-link-item" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
-                    <span class="source-site-tag">${esc(s.site || '来源')}</span>
+                    <span class="source-site-tag">${esc(s.site || '公众号')}</span>
                     <span class="source-link-text">${esc(s.title)}</span>
                   </a>`
                   )
                   .join('')}
               </div>`
-            : `<div class="empty-note" style="padding:10px 12px;font-size:13px;">
-                该条由时令天气与本地概况归纳生成，无单一原文链接，可用下方入口检索核对。
-              </div>`
+            : `<div class="empty-note" style="padding:10px 12px;font-size:13px;">${esc(emptyTip)}</div>`
         }
       </div>
 
       ${
         extraSearchSources.length > 0
           ? `<details class="changelog-details" style="margin-top:4px;">
-              <summary>本次联网检索到的其他参考链接（${extraSearchSources.length}）</summary>
+              <summary>本次检索到的其他公众号文章（${extraSearchSources.length}）</summary>
               <div class="source-link-list" style="margin-top:8px;">
                 ${extraSearchSources
                   .map(
                     (s) => `
                   <a class="source-link-item" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
-                    <span class="source-site-tag">${esc(s.site || '网页')}</span>
+                    <span class="source-site-tag">${esc(s.site || '公众号')}</span>
                     <span class="source-link-text">${esc(s.title)}</span>
                   </a>`
                   )
@@ -1796,14 +1755,7 @@ function openHotSourcesSheet(item, board, partnerCity) {
       }
 
       <div>
-        <span class="field-label">在热榜平台继续查证</span>
-        <div class="source-quick-row">
-          ${quickLinks
-            .map(
-              (q) => `<a class="outline-btn" style="text-decoration:none;" href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.site)}</a>`
-            )
-            .join('')}
-        </div>
+        <a class="outline-btn" style="width:100%;text-decoration:none;" href="${esc(wechatSearchUrl)}" target="_blank" rel="noopener noreferrer">在微信文章中查找这条话题</a>
       </div>
 
       <button type="button" class="primary-btn" id="btn-source-sheet-chat">围绕这条推演接话 →</button>
@@ -2267,7 +2219,7 @@ async function handleRefreshCityBoard() {
     let usedMode = strategy.mode;
     let usedLabel = strategy.label;
 
-    const sanitizeBoardItems = (rawList, sourceMap = {}, searchResults = []) => {
+    const sanitizeBoardItems = (rawList, wechatSources = []) => {
       const seen = new Set();
       return (Array.isArray(rawList) ? rawList : [])
         .map((it) => ({
@@ -2275,7 +2227,7 @@ async function handleRefreshCityBoard() {
           title: String(it?.title || '').trim(),
           tag: String(it?.tag || '').trim(),
           angle: String(it?.angle || '').trim(),
-          sourceIds: Array.isArray(it?.sourceIds) ? it.sourceIds : [],
+          account: String(it?.account || '').trim(),
         }))
         .filter((it) => {
           if (!it.title || seen.has(it.title)) return false;
@@ -2285,15 +2237,14 @@ async function handleRefreshCityBoard() {
         .slice(0, 10)
         .map((it) => ({
           ...it,
-          sources: matchSourcesForHotItem(it, sourceMap, searchResults, partnerCity),
+          sources: matchSourcesForHotItem(it, wechatSources, partnerCity),
         }));
     };
 
     if (hasApiKey()) {
       let metaRes;
-      let activeSourceMap = {};
 
-      const streamToView = (modeTag, sourceMap) => {
+      const streamToView = (modeTag) => {
         let lastStreamCount = 0;
         return (partial) => {
           const ready = extractCompleteJsonObjects(partial, 'items');
@@ -2303,7 +2254,7 @@ async function handleRefreshCityBoard() {
             state.localIntelCache.cityBoards[partnerCity] = {
               updatedAt: new Date().toISOString(),
               mode: modeTag,
-              items: sanitizeBoardItems(ready, sourceMap, []),
+              items: sanitizeBoardItems(ready, []),
             };
             renderLocalView();
           }
@@ -2311,15 +2262,11 @@ async function handleRefreshCityBoard() {
       };
 
       if (strategy.mode === 'native_search') {
-        if (label) label.textContent = '抓取热榜...';
-        const nationalFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: false });
-        activeSourceMap = nationalFeeds.sourceMap || {};
-        if (label) label.textContent = '联网整理中...';
+        if (label) label.textContent = '搜公众号...';
         const messages = buildCityHotBoardPrompt({
           myProfile: state.myProfile,
           partner,
           localIntel: state.localIntelCache,
-          liveFeeds: nationalFeeds,
           searchMode: 'native_search',
           excludeTitles,
         });
@@ -2331,24 +2278,21 @@ async function handleRefreshCityBoard() {
             temperature: 0.7,
             maxTokens: 1600,
             stream: true,
-            onPartialText: streamToView('native_search', activeSourceMap),
+            onPartialText: streamToView('native_search'),
             returnMeta: true,
           });
         } catch (searchErr) {
           if (/(401|402|429|API Key|余额|密钥|权限)/i.test(searchErr?.message || '')) {
             throw searchErr;
           }
-          usedMode = 'external_feeds';
+          usedMode = 'offline';
           usedLabel = state.settings.model || 'DeepSeek';
-          if (label) label.textContent = '降级整理中...';
-          const fallbackFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
-          activeSourceMap = fallbackFeeds.sourceMap || {};
+          if (label) label.textContent = '整理中...';
           const fallbackMessages = buildCityHotBoardPrompt({
             myProfile: state.myProfile,
             partner,
             localIntel: state.localIntelCache,
-            liveFeeds: fallbackFeeds,
-            searchMode: 'external_feeds',
+            searchMode: 'offline',
             excludeTitles,
           });
           metaRes = await callLLM({
@@ -2358,21 +2302,18 @@ async function handleRefreshCityBoard() {
             temperature: 0.7,
             maxTokens: 1600,
             stream: true,
-            onPartialText: streamToView('external_feeds', activeSourceMap),
+            onPartialText: streamToView('offline'),
             returnMeta: true,
           });
         }
       } else {
-        if (label) label.textContent = '抓取热榜...';
-        const liveFeeds = await fetchLiveHotFeeds(partnerCity, { includeCityNews: true });
-        activeSourceMap = liveFeeds.sourceMap || {};
+        usedMode = 'offline';
         if (label) label.textContent = '整理中...';
         const messages = buildCityHotBoardPrompt({
           myProfile: state.myProfile,
           partner,
           localIntel: state.localIntelCache,
-          liveFeeds,
-          searchMode: 'external_feeds',
+          searchMode: 'offline',
           excludeTitles,
         });
         metaRes = await callLLM({
@@ -2382,20 +2323,20 @@ async function handleRefreshCityBoard() {
           temperature: 0.7,
           maxTokens: 1600,
           stream: true,
-          onPartialText: streamToView('external_feeds', activeSourceMap),
+          onPartialText: streamToView('offline'),
           returnMeta: true,
         });
       }
 
       const rawItems = Array.isArray(metaRes?.data?.items) ? metaRes.data.items : [];
-      const normalizedSearchSources = normalizeSearchSources(metaRes?.searchResults || []);
-      allSearchSources = normalizedSearchSources.map(({ title, url, site }) => ({ title, url, site })).slice(0, 15);
-      items = sanitizeBoardItems(rawItems, activeSourceMap, normalizedSearchSources);
+      const normalizedWechatSources = normalizeSearchSources(metaRes?.searchResults || []);
+      allSearchSources = normalizedWechatSources.map(({ title, url, site }) => ({ title, url, site })).slice(0, 15);
+      items = sanitizeBoardItems(rawItems, normalizedWechatSources);
       if (items.length === 0) throw new Error('模型未返回有效热榜，请重试');
       showToast(
         usedMode === 'native_search'
-          ? `${usedLabel}已整理 ${items.length} 条热榜`
-          : `实时热榜 + ${usedLabel} 已整理 ${items.length} 条热榜`
+          ? `${usedLabel}已按公众号整理 ${items.length} 条热榜`
+          : `已整理 ${items.length} 条热榜（切至阿里云百炼可联网抓公众号原文）`
       );
     } else {
       const partnerWeather =

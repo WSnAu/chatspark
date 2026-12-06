@@ -46,7 +46,7 @@ function formatContextSummary(myProfile, partner, localIntel) {
     ...(localIntel?.partnerPlaces || []).slice(0, 8).map((p) => `${p.name}（${partnerCity}${p.category}）`),
   ];
 
-  // Strictly use partner's imported Douyin city board & pinned items
+  // Partner city hot board & pinned items
   const pinnedHot = localIntel?.pinnedHotspots || [];
   const boardItems = (localIntel?.cityBoards?.[partnerCity]?.items || []).slice(0, 8).map((h) => h.title);
   const cityHotspots = Array.from(new Set([...pinnedHot, ...boardItems])).slice(0, 8);
@@ -503,73 +503,55 @@ export function buildDemoExpandedNode({ branchLabel, actualReplyOrFocus }) {
   };
 }
 
-export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, liveFeeds = null, searchMode = 'external_feeds', excludeTitles = [] }) {
+export function buildCityHotBoardPrompt({ myProfile, partner, localIntel, searchMode = 'native_search', excludeTitles = [] }) {
   const timeInfo = getTimeContext();
   const ctx = formatContextSummary(myProfile, partner, localIntel);
   const officialSources = getTargetOfficialSources(ctx.partnerCity);
 
-  const systemPrompt = `你是一位熟悉中国各地市井烟火与当代生活趋势的资深生活编辑。请以主流新闻机构公众号（${officialSources.national.join('、')}等）和目标城市当地政务/文旅公众号（${officialSources.local.join('、')}等）近期发布的公开推文为核心信源，辅以百度热搜、微博热搜、抖音热榜交叉印证，严格按规则编制 10 条客观、真实的今日热榜，由「5 条国内热榜」和「5 条目标城市当地热榜」共同组成。
+  const systemPrompt = `你是一位熟悉中国各地市井烟火与当代生活趋势的资深内容编辑。请**仅通过微信公众号（mp.weixin.qq.com）发布的公开推文**来提炼整理 10 条客观、真实的今日热榜，由「5 条国内热榜」和「5 条目标城市当地热榜」共同组成。不要参考或搬运娱乐热搜、明星八卦榜或短视频平台热榜。
 核心铁律：
 1. 【严格 10 条 · 双域五维均衡】：必须输出恰好 10 条互不重复的热榜（国内 5 条 + 当地城市 5 条），且两边各自完整覆盖以下 5 个维度（即每个维度恰好 2 条：国内 1 条、当地 1 条）：
-   - 应季（结合当前月份、节气与实测天气/寒潮预警；国内聊全国范围的时令风物或南北温差，当地结合实测天气、本地花期/采摘或物候变化，严禁把科技、军事或娱乐无关新闻硬塞进应季维度）
-   - 寻味（国内聊当下流行的饮食热点、时令小吃或茶饮咖啡话题，当地结合文旅号推荐或本地真实特色菜系、夜宵美食节与应季风味，严禁虚构不存在的具体店名）
-   - 街区（国内聊热门文旅街区、Citywalk 目的地或特色市集，当地结合文旅号动向与本地真实知名街区、江边、公园、新开步道的去处）
-   - 共鸣（优先参考权威新闻号与当地政务号的民生实用动态及全网热搜；国内涵盖近期国内热点新闻、公共突发事件、社会热议民生新规或通勤日常共鸣，当地涵盖目标城市近期真实本地热点新闻、交通新线路/通车变化、惠民消费券、市政民生与突发动态）
-   - 文娱（国内聊近期热映影视剧综、热门演唱会/音乐节话题、国民级文化现象或展览潮流；当地优先展示目标城市文旅/剧院公众号近期或即将举办的演唱会、音乐节、Livehouse、话剧/脱口秀、非遗灯会市集或景区免票活动，若无明确近期演出资讯再补充本地文化地标或展馆）
+   - 应季（结合当前月份、节气与实测天气/寒潮预警；国内聊权威媒体公众号关注的全国时令风物或南北温差，当地结合实测天气、本地花期/采摘或物候变化，严禁把科技、军事或娱乐无关新闻硬塞进应季维度）
+   - 寻味（国内聊媒体公众号关注的全国饮食风尚、时令小吃或茶饮咖啡话题；当地结合当地文旅/本地生活公众号近期推荐或本地真实特色菜系、夜宵美食节与应季风味，严禁虚构不存在的具体店名）
+   - 街区（国内聊文旅号关注的热门文旅街区、Citywalk 目的地或市集风潮；当地结合当地文旅公众号动向与本地真实知名街区、江边、公园、新开步道的去处）
+   - 共鸣（仅从新闻机构公众号与当地政务公众号提炼真实热点与民生实用动态；国内涵盖近期国内重要公共热点、突发安全与民生新规，当地涵盖目标城市近期真实本地热点新闻、交通新线路/通车变化、惠民消费券、市政民生与突发动态）
+   - 文娱（国内聊新闻与文化媒体公众号关注的近期热映口碑影视、国民级文化现象、重磅演唱会/音乐节或大展；当地优先展示当地文旅/剧院公众号近期或即将举办的演唱会、音乐节、Livehouse、话剧/脱口秀、非遗灯会市集或景区免票活动，若无明确近期演出资讯再补充本地文化地标或展馆）
 2. 【内容筛子铁律（重中之重）】：
-   - 坚决过滤（严禁上榜）：领导会议报道、文件精神学习、人事任免公示、宏观工作总结、招商招标通稿、空泛口号、极端血腥负面或往年旧闻。
-   - 优先提炼：从新闻/政务号只保留普通人真正关心且拿得出去聊的实用热点（城市交通新变化、民生便利新规、消费券/惠民福利、重大公共热议、天气寒潮提醒）；从文旅/本地号优先提取演唱会、音乐节、灯会市集、景区免票、新开公园、周末出游路线。
-   - 标题去官腔：把公文式长标题改写成 10~20 字鲜活、客观、像热搜词条的日常说法，不带 Emoji、不写成政务简报或鸡汤。
-3. 【真实性与防编造铁律】：严禁凭空捏造不存在的虚假新闻、虚假突发事件、虚假演唱会/音乐节日期、虚假明星场次、虚假网红店名或未经证实的谣言，同时剔除明显过时的往年旧闻。若某维度缺少实时资讯支撑，不得虚构具体事件与时间，应自动落脚到真实可核验的公共民生议题、季节变化或本地生活实况。
+   - 坚决过滤（严禁上榜）：领导会议报道、文件精神学习、人事任免公示、宏观工作总结、招商招标采购通稿、空泛口号、极端血腥负面或往年旧闻。
+   - 优先提炼：从新闻与政务公众号只保留普通人真正关心且拿得出去聊的实用热点（城市交通新变化、民生便利新规、消费券/惠民福利、重大公共突发与民生议题、天气寒潮提醒）；从文旅公众号优先提取演唱会、音乐节、灯会市集、景区免票、新开公园、周末出游路线。
+   - 标题去官腔：把公文式推文长标题改写成 10~20 字鲜活、客观的日常热榜词条，不带 Emoji、不写成政务简报或鸡汤。
+3. 【真实性与防编造铁律】：严禁凭空捏造不存在的虚假新闻、虚假突发事件、虚假演唱会/音乐节日期、虚假明星场次、虚假网红店名或未经证实的谣言，同时剔除明显过时的往年旧闻。若某维度缺少近期公众号推文支撑，不得虚构具体事件与时间，应落脚到真实可核验的公共民生议题、季节变化或本地生活实况。
 4. 【严格返回 JSON】：只输出合法 JSON 对象，不要附加解释。`;
 
-  const baiduLine = (liveFeeds?.baidu || []).slice(0, 10).join('；') || '暂未获取到实时榜单';
-  const weiboLine = (liveFeeds?.weibo || []).slice(0, 10).join('；') || '暂未获取到实时榜单';
-  const douyinLine = (liveFeeds?.douyin || []).slice(0, 10).join('；') || '暂未获取到实时榜单';
-  const cityNewsBlock = (liveFeeds?.cityNews || []).length
-    ? liveFeeds.cityNews.map((x) => `- ${x}`).join('\n')
-    : '- 暂未获取到近期本地新闻';
-  const cityShowsBlock = (liveFeeds?.cityShows || []).length
-    ? liveFeeds.cityShows.map((x) => `- ${x}`).join('\n')
-    : '- 暂未获取到明确近期演出资讯（严禁虚构场次日期，可改写本地文化地标或周末逛街去处）';
-
-  const localRetrievalSection =
+  const retrievalSection =
     searchMode === 'native_search'
-      ? `【当地实时联网检索任务（已开启多源联网搜索）】
-- 请主动联网检索「${officialSources.local.join('、')}」等当地政务与文旅公众号近 15 天发布的公开推文与活动资讯（如本地文旅活动、演唱会/音乐节、景区惠民政策、交通新变化与本地民生热点）
-- 请同时联网检索「${officialSources.national.join('、')}」等新闻机构公众号近 7 天高关注民生公共热点，结合上方百度/微博/抖音热榜交叉提炼国内 5 条
-- 必须严格过一遍【内容筛子】：坚决剔除会议、文件、人事与招标通稿，当地「文娱」优先展示近期或即将举办的演唱会/音乐节/演出/灯会市集，当地「共鸣」提炼交通民生与本地热点
-- 只采信近期或即将发生的真实资讯，严禁引用往年旧闻，也严禁编造未查证的日期或嘉宾`
-      : `【${ctx.partnerCity}近期实时新闻参考】
-${cityNewsBlock}
+      ? `【微信公众号联网检索任务（已开启联网搜索）】
+- 请优先以 site:mp.weixin.qq.com 等方式联网检索「${officialSources.local.join('、')}」等目标城市政务、文旅、剧院公众号近 15 天发布的公开推文（如当地演唱会/音乐节、景区惠民活动、新开交通与城市民生热点）
+- 请同时联网检索「${officialSources.national.join('、')}」等国内新闻与生活媒体公众号近 7 天发布的高关注民生公共热点、重大突发动态与文化生活文章
+- 全程只依据公众号文章与上方实测气象/核实地点提炼，严禁引用无关旧闻或编造日期场次`
+      : `【离线整理模式（当前未开启联网搜索）】
+- 当前模型无法联网检索微信公众号全文，请严格依据上方「目标城市实测天气」「当地已核实真实地点」及可长期核验的当季风物与公共生活常识来编制 5+5 条热榜
+- 严禁编造虚构近期突发新闻、具体演唱会日期或虚假公众号文章标题`;
 
-【${ctx.partnerCity}近期演唱会/音乐节/文旅演出资讯（当地文娱优先采用）】
-${cityShowsBlock}`;
-
-  const userPrompt = `请参考指定新闻机构与当地政务/文旅公众号近期动态，并结合百度热搜、微博热搜、抖音热榜，编制 10 条今日热榜：5 条国内热榜 + 5 条「${ctx.partnerCity}」当地热榜。
+  const userPrompt = `请仅围绕微信公众号近期内容与当地真实概况，编制 10 条今日热榜：5 条国内热榜 + 5 条「${ctx.partnerCity}」当地热榜。
 
 【时空与气象】
 - 当前日期：${timeInfo.dateStr} ${timeInfo.weekday}（${timeInfo.month}月 · ${timeInfo.season}）
 - 目标城市：${ctx.partnerCity} ${partner.district || ''}
 - 该城实测天气：${ctx.partnerWeatherLine}
 
-【定向参考公众号信源】
-- 国内新闻机构：${officialSources.national.join('、')}
-- 当地政务与文旅：${officialSources.local.join('、')}
+【定向微信公众号信源】
+- 国内新闻与生活媒体号：${officialSources.national.join('、')}
+- 当地政务与文旅号：${officialSources.local.join('、')}
 
-【今日实时全网热榜参考】
-- 百度热搜：${baiduLine}
-- 微博热搜：${weiboLine}
-- 抖音热榜：${douyinLine}
-
-${localRetrievalSection}
+${retrievalSection}
 
 【当地已核实真实地点】
 - ${ctx.verifiedPlaces.length ? ctx.verifiedPlaces.join('、') : '暂无具体店名（严禁虚构，只聊真实街区或菜系品类）'}
 
 ${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不要重复以下标题：\n- ${excludeTitles.join('\n- ')}` : ''}
 
-严格输出 JSON（sourceIds 仅在该条标题直接取材自下方带 [S编号] 的具体词条时才填入对应编号；如果是联网搜到的新话题或天气生活话题，必须填 []，严禁乱填无关编号）：
+严格输出 JSON（account 填所参考的公众号名称，未匹配具体公众号可留空字符串）：
 {
   "items": [
     {
@@ -577,7 +559,7 @@ ${excludeTitles.length ? `【避免与上一批重复】\n请换新角度，不�
       "title": "10到20字热榜标题",
       "tag": "应季 | 寻味 | 街区 | 共鸣 | 文娱",
       "angle": "14字以内的客观亮点说明",
-      "sourceIds": []
+      "account": "微信公众号名称"
     }
   ]
 }`;
